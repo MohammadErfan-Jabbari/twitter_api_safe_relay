@@ -5,6 +5,7 @@
 //   "hang"        -> API requests never answer      "basic"     -> bookmark folders answer 403 (no Premium)
 //   "overloaded"  -> API requests answer 503 with a page that is not JSON
 //   "stale"       -> the page signs with a stale key, so every signature is wrong
+//   "ratelimit"   -> a Bookmarks request that carries a cursor answers 429 with rate-limit headers
 // The page also reports to /probe how the functions x-cli replaces look to its own scripts.
 // Like x.com, the page signs each request with an x-client-transaction-id read from a paused animation, and the
 // account settings endpoint answers 404 code 34 when the signature is wrong.
@@ -274,8 +275,8 @@ export const startMockX = async (port: number) => {
 			.map((pair) => pair.split("="))
 			.find(([key]) => key === name)?.[1];
 
-	const json = (response: http.ServerResponse, status: number, body: unknown) => {
-		response.writeHead(status, { "content-type": "application/json" });
+	const json = (response: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
+		response.writeHead(status, { "content-type": "application/json", ...headers });
 		response.end(JSON.stringify(body));
 	};
 
@@ -349,6 +350,14 @@ export const startMockX = async (port: number) => {
 			case "HomeLatestTimeline":
 				return json(response, 200, { data: { home: { home_timeline_urt: tweetTimeline(v.cursor, "") } } });
 			case "Bookmarks":
+				if (auth === "ratelimit" && v.cursor) {
+					return json(
+						response,
+						429,
+						{ errors: [{ message: "Rate limit exceeded", code: 88 }] },
+						{ "retry-after": "120", "x-rate-limit-remaining": "0" },
+					);
+				}
 				return json(response, 200, { data: { bookmark_timeline_v2: tweetTimeline(v.cursor, "5") } });
 			case "BookmarkFolderTimeline":
 				return json(response, 200, { data: { bookmark_collection_timeline: tweetTimeline(v.cursor, "8") } });

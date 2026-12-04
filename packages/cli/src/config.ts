@@ -46,6 +46,7 @@ const schema = z
 				cooldownMs: z.number().int().nonnegative(),
 				flaggedCooldownMs: z.number().int().nonnegative(),
 				maxWaitMs: z.number().int().nonnegative(),
+				pageIntervalMs: z.number().int().nonnegative(),
 			})
 			.strict(),
 		accounts: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), account),
@@ -88,6 +89,8 @@ export const defaultConfig: Config = {
 		flaggedCooldownMs: 60 * 60_000,
 		// A wait longer than this fails fast with rate_limited instead of holding the command.
 		maxWaitMs: 30_000,
+		// A long read of one timeline waits this long between pages, slower than one request. Measured on 2026-12-04: 2,332 bookmarks in 94 s, about 40 s per 1,000.
+		pageIntervalMs: 2_000,
 	},
 	accounts: {
 		personal: { cookieEnv: "X_PERSONAL" },
