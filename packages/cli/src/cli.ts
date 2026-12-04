@@ -3,12 +3,16 @@ import { parseArgs } from "node:util";
 import { relayRequest, stopRelay } from "./client.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { exitCodeOf, toXCliError, XCliError } from "./errors.ts";
+import { realClock } from "./pacing.ts";
 import type { OperationName } from "./registry.ts";
 
 const usage = `x-cli <command> --account <name> [options]
 
 Reads:   whoami | health | home [-n N] | lists [-n N] | list read <id> [-n N] | list members <id> [-n N]
-         bookmarks [--folder <id>] [-n N] | bookmark-folders | following [--user <name>] [-n N] | settings
+         bookmarks [--folder <id>] [-n N | --all] | bookmark-folders | following [--user <name>] [-n N] | settings
+Paging:  home, lists, list read|members, bookmarks and following take --cursor <value> to continue a read from
+         the "cursor" a result gave. bookmarks --all reads to the end, 100 a page, 2 s apart, 300 pages at most.
+         A read that fails after some pages prints what it read, with "cursor" and "error", and exits non-zero.
 Lists:   list create <name> [--description <text>] [--public] | list update <id> [--name <name>]
          [--description <text>] [--public|--private] | list delete <id> | list add|remove <id> <user>
 Folders: folder create <name> | folder rename <id> <name> | folder delete <id> | folder add|remove <id> <tweet-id>
@@ -30,14 +34,30 @@ const limitOf = (ctx: Context) => {
 	return n;
 };
 
-// Follows the bottom cursor until n items or the end of the timeline
+const ALL_PAGES = 300;
+
+// Follows the bottom cursor until n items, the end of the timeline, or (with --all) the page ceiling.
+// A failure after the first items returns them with the failed page's cursor and the error, so the caller resumes there.
 const collect = async (ctx: Context, op: OperationName, args: Record<string, unknown>) => {
-	const n = limitOf(ctx);
+	const all = Boolean(ctx.values.all);
+	const n = all ? Number.POSITIVE_INFINITY : limitOf(ctx);
 	const items: unknown[] = [];
-	let cursor: string | undefined;
-	for (let page = 0; page < 12 && items.length < n; page++) {
-		const count = Math.min(100, Math.max(n - items.length, 1));
-		const result = await call(ctx, op, { ...args, count, ...(cursor ? { cursor } : {}) });
+	let cursor: string | undefined = ctx.values.cursor;
+	for (let page = 0; page < (all ? ALL_PAGES : 12) && items.length < n; page++) {
+		if (all && page > 0) {
+			await realClock.sleep(ctx.config.pacing.pageIntervalMs);
+		}
+		const count = all ? 100 : Math.min(100, Math.max(n - items.length, 1));
+		let result: Awaited<ReturnType<typeof call>>;
+		try {
+			result = await call(ctx, op, { ...args, count, ...(cursor ? { cursor } : {}) });
+		} catch (error) {
+			if (!(error instanceof XCliError) || items.length === 0) {
+				throw error;
+			}
+			process.exitCode = exitCodeOf(error.type);
+			return { account: ctx.account, count: items.length, items, cursor, error: error.toJSON() };
+		}
 		items.push(...result.items);
 		if (!result.cursor || result.cursor === cursor || result.items.length === 0) {
 			cursor = undefined;
@@ -171,6 +191,10 @@ const commands: Record<string, (ctx: Context) => Promise<unknown>> = {
 	},
 };
 
+const isPaged = (command: string, sub: string | undefined) =>
+	["home", "lists", "bookmarks", "following"].includes(command) ||
+	(command === "list" && (sub === "read" || sub === "members"));
+
 const main = async (argv: string[]) => {
 	const { values, positionals } = parseArgs({
 		args: argv,
@@ -180,6 +204,8 @@ const main = async (argv: string[]) => {
 			account: { type: "string" },
 			n: { type: "string", short: "n" },
 			folder: { type: "string" },
+			cursor: { type: "string" },
+			all: { type: "boolean" },
 			user: { type: "string" },
 			name: { type: "string" },
 			description: { type: "string" },
@@ -204,6 +230,15 @@ const main = async (argv: string[]) => {
 	const run = Object.hasOwn(commands, command) ? commands[command] : undefined;
 	if (!run) {
 		throw new XCliError("usage", `Unknown command: ${command}\n\n${usage}`);
+	}
+	if (values.all && command !== "bookmarks") {
+		throw new XCliError("usage", "--all works only with bookmarks");
+	}
+	if (values.all && values.n !== undefined) {
+		throw new XCliError("usage", "Choose -n or --all");
+	}
+	if (values.cursor !== undefined && !isPaged(command, positionals[1])) {
+		throw new XCliError("usage", "--cursor continues a read: home, lists, list read|members, bookmarks or following");
 	}
 	const account = values.account;
 	if (!account) {

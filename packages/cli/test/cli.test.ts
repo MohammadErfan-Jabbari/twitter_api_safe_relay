@@ -280,6 +280,68 @@ describe("x-cli against a mock X page", () => {
 		expect(sent.map((r) => r.variables?.userId)).toEqual(["1001", "4242"]);
 	});
 
+	it("continues a read from the cursor it is given", async () => {
+		const run = await h.run("home", "--account", "personal", "--cursor", "page-1", "-n", "20");
+
+		expect(run.code).toBe(0);
+		expect(run.json.items[0].text).toBe("tweet 21");
+		expect(run.json.cursor).toBe("page-2");
+		const sent = h.mock.requests.filter((r) => r.operationName === "HomeLatestTimeline");
+		expect(sent.at(-1)!.variables).toMatchObject({ cursor: "page-1" });
+	});
+
+	it("reads every bookmark with --all, 100 to a page and paced between pages", async () => {
+		const before = h.mock.requests.length;
+
+		const run = await h.run("bookmarks", "--all", "--account", "personal");
+
+		expect(run.code).toBe(0);
+		expect(run.json.count).toBe(60);
+		expect(run.json.items).toHaveLength(60);
+		expect(run.json.items[59].text).toBe("tweet 60");
+		expect("cursor" in run.json).toBe(false);
+		const sent = h.mock.requests.slice(before).filter((r) => r.operationName === "Bookmarks");
+		expect(sent.map((r) => [r.variables?.count, r.variables?.cursor])).toEqual([
+			[100, undefined],
+			[100, "page-1"],
+			[100, "page-2"],
+		]);
+		// pageIntervalMs is 300 in the harness: two waits between three pages
+		expect(sent[1]!.at - sent[0]!.at).toBeGreaterThanOrEqual(290);
+		expect(sent[2]!.at - sent[1]!.at).toBeGreaterThanOrEqual(290);
+		expect(run.ms).toBeGreaterThanOrEqual(600);
+	});
+
+	it("refuses --all on any command but bookmarks, and with -n, before it sends anything", async () => {
+		const before = h.mock.requests.length;
+
+		const home = await h.run("home", "--all", "--account", "personal");
+		const both = await h.run("bookmarks", "--all", "-n", "50", "--account", "personal");
+		const cursor = await h.run("whoami", "--cursor", "page-1", "--account", "personal");
+
+		expect([home.code, both.code, cursor.code]).toEqual([2, 2, 2]);
+		expect(home.json.error.type).toBe("usage");
+		expect(both.json.error).toMatchObject({ type: "usage", message: "Choose -n or --all" });
+		expect(cursor.json.error.type).toBe("usage");
+		expect(h.mock.requests.length).toBe(before);
+	});
+
+	it("returns what it read, the cursor to resume from and the error when a later page fails", async () => {
+		const run = await h.run("bookmarks", "--all", "--account", "ratey");
+		const again = await h.run("bookmarks", "--account", "ratey");
+
+		expect(run.code).toBe(7);
+		expect(run.json.count).toBe(20);
+		expect(run.json.items).toHaveLength(20);
+		expect(run.json.cursor).toBe("page-1");
+		expect(run.json.error.type).toBe("rate_limited");
+		expect(Date.parse(run.json.error.retryAt)).toBeGreaterThan(Date.now());
+		// With nothing read yet, the failure is the whole answer, as before
+		expect(again.code).toBe(7);
+		expect(again.json.items).toBeUndefined();
+		expect(again.json.error.type).toBe("rate_limited");
+	});
+
 	it("pages one bookmark folder with --folder", async () => {
 		const run = await h.run("bookmarks", "--folder", "555", "--account", "personal", "-n", "25");
 
