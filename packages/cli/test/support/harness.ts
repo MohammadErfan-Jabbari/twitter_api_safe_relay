@@ -42,7 +42,7 @@ export const startHarness = async (
 		},
 		timeouts,
 		idleMs: 5 * 60_000,
-		pacing: { writeIntervalMs: 400 },
+		pacing: { writeIntervalMs: 400, pageIntervalMs: 300 },
 		accounts: {
 			personal: { cookieEnv: "XT_PERSONAL", screenName: "mock_personal" },
 			pro: { cookieEnv: "XT_PRO", screenName: "mock_pro" },
@@ -56,6 +56,8 @@ export const startHarness = async (
 			basic: { cookieEnv: "XT_BASIC" },
 			leaky: { cookieEnv: "XT_LEAKY" },
 			unsigned: { cookieEnv: "XT_UNSIGNED" },
+			// Its own pacing state file, so the cooldown its 429 starts reaches no other test
+			ratey: { cookieEnv: "XT_RATEY" },
 		},
 	};
 	const configFile = path.join(stateDir, "config.json");
@@ -78,6 +80,8 @@ export const startHarness = async (
 		XT_LEAKY_CT0: leakyCt0,
 		XT_UNSIGNED_AUTH_TOKEN: "stale",
 		XT_UNSIGNED_CT0: "ct0",
+		XT_RATEY_AUTH_TOKEN: "ratelimit",
+		XT_RATEY_CT0: "ct0",
 	};
 
 	const run = (...args: string[]) =>
