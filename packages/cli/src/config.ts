@@ -89,7 +89,7 @@ export const defaultConfig: Config = {
 		flaggedCooldownMs: 60 * 60_000,
 		// A wait longer than this fails fast with rate_limited instead of holding the command.
 		maxWaitMs: 30_000,
-		// A long read of one timeline waits this long between pages, slower than one request: 1,000 bookmarks take about 20 s.
+		// A long read of one timeline waits this long between pages, slower than one request. Measured on 2026-12-04: 2,332 bookmarks in 94 s, about 40 s per 1,000.
 		pageIntervalMs: 2_000,
 	},
 	accounts: {
