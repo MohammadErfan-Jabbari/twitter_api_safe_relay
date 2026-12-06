@@ -97,6 +97,87 @@ describe("tweet media, cards and links", () => {
 		expect(t?.links).toEqual(["https://example.org/n"]);
 	});
 
+	it("expands a long post's links from both its note and the post", () => {
+		const card = {
+			legacy: {
+				name: "summary",
+				binding_values: [
+					{ key: "title", value: { string_value: "A blog post", type: "STRING" } },
+					{ key: "card_url", value: { string_value: "https://t.co/card", type: "STRING" } },
+				],
+			},
+		};
+		const t = tweet(
+			result(
+				{ entities: { urls: [{ url: "https://t.co/card", expanded_url: "https://blog.example/post" }] } },
+				{
+					card,
+					note_tweet: {
+						note_tweet_results: {
+							result: {
+								text: "long text https://t.co/n",
+								entity_set: { urls: [{ url: "https://t.co/n", expanded_url: "https://example.org/n" }] },
+							},
+						},
+					},
+				},
+			),
+		);
+		expect(t?.card?.url).toBe("https://blog.example/post");
+		expect(t?.links).toEqual(["https://example.org/n", "https://blog.example/post"]);
+	});
+
+	it("never picks an mp4 whose bitrate X left out", () => {
+		const odd = {
+			...video,
+			video_info: {
+				duration_millis: 5_000,
+				variants: [
+					{ content_type: "video/mp4", url: "https://video.twimg.com/V2-unknown.mp4" },
+					{ content_type: "video/mp4", bitrate: 632_000, url: "https://video.twimg.com/V2-480.mp4" },
+				],
+			},
+		};
+		const t = tweet(result({ extended_entities: { media: [odd] } }));
+		expect(t?.media?.[0]?.videoUrl).toBe("https://video.twimg.com/V2-480.mp4");
+	});
+
+	it("gives a repost's media once, on the post it reposts", () => {
+		const original = result({ extended_entities: { media: [photo] } }, { rest_id: "200" });
+		const t = tweet(
+			result({
+				full_text: "RT @someone: look",
+				extended_entities: { media: [photo] },
+				retweeted_status_result: { result: original },
+			}),
+		);
+		expect(t).not.toHaveProperty("media");
+		expect(t?.retweetOf?.media).toHaveLength(1);
+	});
+
+	it("reads a unified card's title, link and media", () => {
+		const unified = {
+			type: "image_website",
+			component_objects: {
+				details_1: { type: "details", data: { title: { content: "Streaming at scale" }, destination: "browser_1" } },
+				media_1: { type: "media", data: { id: "13_9", destination: "browser_1" } },
+			},
+			destination_objects: {
+				browser_1: { type: "browser", data: { url_data: { url: "https://cdn.example/talk", vanity: "cdn.example" } } },
+			},
+			media_entities: { "13_9": { id_str: "9", type: "photo", media_url_https: "https://pbs.twimg.com/media/U9.jpg" } },
+		};
+		const card = {
+			legacy: {
+				name: "unified_card",
+				binding_values: [{ key: "unified_card", value: { string_value: JSON.stringify(unified), type: "STRING" } }],
+			},
+		};
+		const t = tweet(result({}, { card }));
+		expect(t?.card).toEqual({ title: "Streaming at scale", url: "https://cdn.example/talk", domain: "cdn.example" });
+		expect(t?.media).toEqual([{ type: "photo", url: "https://pbs.twimg.com/media/U9.jpg" }]);
+	});
+
 	it("leaves out media, card and links when a post has none", () => {
 		const t = tweet(result({}));
 		expect(t).not.toHaveProperty("media");
