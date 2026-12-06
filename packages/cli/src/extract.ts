@@ -69,14 +69,93 @@ export const user = (result: Json) => {
 	};
 };
 
+// Photos and posters are on pbs.twimg.com and videos on video.twimg.com, both public, so a reader can fetch
+// them without the account. videoUrl is the smallest mp4, enough to sample frames and sound from.
+export type Media = {
+	type: "photo" | "video" | "gif";
+	url: string;
+	videoUrl?: string;
+	durationMs?: number;
+	alt?: string;
+};
+
+export type Card = { title?: string; description?: string; url?: string; domain?: string };
+
 export type Tweet = {
 	id: string;
 	author: { screenName: string; name: string } | undefined;
 	text: string;
 	createdAt: string | undefined;
 	url: string;
+	media?: Media[];
+	card?: Card;
+	links?: string[];
 	retweetOf?: Tweet;
 	quoted?: Tweet;
+};
+
+const mediaTypes: Record<string, Media["type"]> = { photo: "photo", video: "video", animated_gif: "gif" };
+
+const mediaOf = (item: Json): Media | undefined => {
+	const type = mediaTypes[item?.type];
+	if (!type || !item.media_url_https) {
+		return undefined;
+	}
+	const mp4s = ((item.video_info?.variants ?? []) as Json[])
+		.filter((v) => v.content_type === "video/mp4" && v.url)
+		.sort((a, b) => (a.bitrate ?? Number.POSITIVE_INFINITY) - (b.bitrate ?? Number.POSITIVE_INFINITY));
+	return {
+		type,
+		url: item.media_url_https,
+		...(mp4s[0] ? { videoUrl: mp4s[0].url } : {}),
+		...(item.video_info?.duration_millis ? { durationMs: item.video_info.duration_millis } : {}),
+		...(item.ext_alt_text ? { alt: item.ext_alt_text } : {}),
+	};
+};
+
+const bindings = (card: Json) =>
+	new Map<string, string>(
+		((card?.legacy?.binding_values ?? []) as Json[])
+			.filter((b) => typeof b.value?.string_value === "string")
+			.map((b) => [b.key, b.value.string_value]),
+	);
+
+// A unified card (seen on app, video and website cards) keeps its parts in one JSON string.
+const unifiedOf = (card: Json): { card?: Card; media: Media[] } => {
+	let parsed: Json;
+	try {
+		parsed = JSON.parse(bindings(card).get("unified_card") ?? "null");
+	} catch {
+		return { media: [] };
+	}
+	if (!parsed) {
+		return { media: [] };
+	}
+	const components = Object.values(parsed.component_objects ?? {}) as Json[];
+	const details = components.find((c) => c.type === "details")?.data;
+	const destinations = Object.values(parsed.destination_objects ?? {}) as Json[];
+	const link = destinations.map((d) => d.data?.url_data).find((u) => u?.url);
+	const found: Card = {
+		title: details?.title?.content,
+		description: details?.subtitle?.content,
+		url: link?.url,
+		domain: link?.vanity,
+	};
+	const kept = Object.fromEntries(Object.entries(found).filter(([, v]) => v));
+	const media = (Object.values(parsed.media_entities ?? {}) as Json[]).map(mediaOf).filter((m) => m !== undefined);
+	return { card: kept.title ? kept : undefined, media };
+};
+
+const cardOf = (card: Json, expand: (url: string) => string): Card | undefined => {
+	const values = bindings(card);
+	const found: Card = {
+		title: values.get("title"),
+		description: values.get("description"),
+		url: values.has("card_url") ? expand(values.get("card_url") as string) : undefined,
+		domain: values.get("domain") ?? values.get("vanity_url"),
+	};
+	const kept = Object.fromEntries(Object.entries(found).filter(([, v]) => v));
+	return kept.title || kept.description ? kept : undefined;
 };
 
 export const tweet = (result: Json): Tweet | undefined => {
@@ -87,12 +166,26 @@ export const tweet = (result: Json): Tweet | undefined => {
 	const author = user(t.core?.user_results?.result);
 	const retweeted = t.legacy?.retweeted_status_result?.result;
 	const quoted = t.quoted_status_result?.result;
+	const note = t.note_tweet?.note_tweet_results?.result;
+	// A long post's note may lack a link the post itself carries, such as its card's (seen 2026-12-06).
+	const urls = ([...(note?.entity_set?.urls ?? []), ...(t.legacy?.entities?.urls ?? [])] as Json[])
+		.filter((u) => u.expanded_url)
+		.filter((u, i, all) => all.findIndex((o) => o.url === u.url) === i);
+	const expand = (url: string) => urls.find((u) => u.url === url)?.expanded_url ?? url;
+	const unified = unifiedOf(t.card);
+	// A repost repeats the original's media, which retweetOf already carries.
+	const own = retweeted ? [] : ((t.legacy?.extended_entities?.media ?? []) as Json[]);
+	const media = [...own.map(mediaOf).filter((m) => m !== undefined), ...unified.media];
+	const card = unified.card ?? cardOf(t.card, expand);
 	return {
 		id: t.rest_id,
 		author: author && { screenName: author.screenName, name: author.name },
-		text: t.note_tweet?.note_tweet_results?.result?.text ?? t.legacy?.full_text ?? "",
+		text: note?.text ?? t.legacy?.full_text ?? "",
 		createdAt: t.legacy?.created_at,
 		url: `https://x.com/${author?.screenName ?? "i"}/status/${t.rest_id}`,
+		...(media.length ? { media } : {}),
+		...(card ? { card } : {}),
+		...(urls.length ? { links: urls.map((u) => u.expanded_url as string) } : {}),
 		...(retweeted ? { retweetOf: tweet(retweeted) } : {}),
 		...(quoted ? { quoted: tweet(quoted) } : {}),
 	};
