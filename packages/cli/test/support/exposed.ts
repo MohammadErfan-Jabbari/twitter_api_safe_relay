@@ -186,6 +186,7 @@ export const startExposed = async (options: { offset: number; idleMs?: number; o
 		serverFile,
 		serverEnv,
 		clientFile,
+		clientEnv,
 		run,
 		runAs,
 		raw,

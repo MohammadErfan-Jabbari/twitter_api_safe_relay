@@ -1,9 +1,11 @@
-// The command's side: send one request to the local relay, starting the relay first if it is not running.
+// The command's side: send one request to the relay that serves the account, starting the local relay first if it
+// is not running. A remote account's relay is another machine's: x-cli sends it the key and never starts or probes
+// a relay of its own for it.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Config } from "./config.ts";
+import { type Config, isRemote } from "./config.ts";
 import { isErrorType, XCliError } from "./errors.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,12 +51,20 @@ export const relayRequest = async (
 	route: string,
 	options: { account?: string; body?: unknown; spawnRelay?: boolean } = {},
 ) => {
+	const account = options.account ? config.accounts[options.account] : undefined;
+	const remote = account && isRemote(account) ? account.relay : undefined;
+	const key = remote ? process.env[remote.keyEnv] : undefined;
+	if (remote && !key) {
+		throw new XCliError("usage", `The key for ${options.account}'s relay is not set: put it in ${remote.keyEnv}`);
+	}
+	const url = remote ? remote.url.replace(/\/+$/, "") : relayUrl(config);
 	const send = () =>
-		fetch(`${relayUrl(config)}${route}`, {
+		fetch(`${url}${route}`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
 				...(options.account ? { "x-profile-name": options.account } : {}),
+				...(key ? { authorization: `Bearer ${key}` } : {}),
 			},
 			body: JSON.stringify(options.body ?? {}),
 			signal: AbortSignal.timeout(requestTimeoutOf(config)),
@@ -66,8 +76,8 @@ export const relayRequest = async (
 		if ((error as Error).name === "TimeoutError") {
 			throw new XCliError("timeout", "The relay did not answer in time", { step: "relay" });
 		}
-		if (options.spawnRelay === false) {
-			throw new XCliError("relay_unreachable", `No relay at ${relayUrl(config)}`);
+		if (remote || options.spawnRelay === false) {
+			throw new XCliError("relay_unreachable", `No relay at ${url}`);
 		}
 		await startRelay(config);
 		response = await send();
