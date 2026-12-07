@@ -3,22 +3,48 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { XCliError } from "./errors.ts";
+import { findOperation } from "./registry.ts";
 
-const account = z
+const envName = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
+
+// An account is local, with session cookies this machine's relay uses, or remote, served by another machine's
+// exposed relay. Never both: the union's two objects are strict, so each key belongs to one of them.
+const localAccount = z
 	.object({
 		// Prefix of the two environment variables holding the session cookies: <prefix>_AUTH_TOKEN and <prefix>_CT0
-		cookieEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+		cookieEnv: envName,
 		// The screen name this account must be signed in as. Kept out of the repository, in the local config file.
 		screenName: z.string().optional(),
 		homeUrl: z.url().optional(),
 	})
 	.strict();
 
+const remoteAccount = z
+	.object({
+		// Where the exposed relay listens, and the environment variable holding the key it asks for
+		relay: z.object({ url: z.url(), keyEnv: envName }).strict(),
+		screenName: z.string().optional(),
+	})
+	.strict();
+
+const account = z.union([localAccount, remoteAccount]);
+
 const schema = z
 	.object({
 		stateDir: z.string(),
 		// The relay refuses any request whose Host is not one of these on its port
-		relay: z.object({ host: z.enum(["127.0.0.1", "localhost"]), port: z.number().int().min(1).max(65535) }).strict(),
+		relay: z
+			.object({
+				host: z.enum(["127.0.0.1", "localhost"]),
+				port: z.number().int().min(1).max(65535),
+				// Set, the relay asks every request for the key in keyEnv, serves only the read operations in ops,
+				// and keeps its process when idle (see relay.ts)
+				exposed: z
+					.object({ keyEnv: envName, ops: z.array(z.string()) })
+					.strict()
+					.optional(),
+			})
+			.strict(),
 		browser: z
 			.object({
 				moliPath: z.string(),
@@ -54,7 +80,11 @@ const schema = z
 	.strict();
 
 export type Config = z.infer<typeof schema>;
-export type AccountConfig = z.infer<typeof account>;
+export type LocalAccount = z.infer<typeof localAccount>;
+export type RemoteAccount = z.infer<typeof remoteAccount>;
+export type AccountConfig = LocalAccount | RemoteAccount;
+
+export const isRemote = (value: AccountConfig): value is RemoteAccount => "relay" in value;
 
 const home = os.homedir();
 
@@ -101,7 +131,35 @@ export const defaultConfig: Config = {
 export const configPath = (env: NodeJS.ProcessEnv = process.env) =>
 	env.X_CLI_CONFIG ?? path.join(home, ".config", "x-relay", "config.json");
 
-// The file may set any subset; nested objects merge over the defaults, and accounts merge by name.
+// A relay that serves other machines must stay read-only, so what its config allows is checked here, once.
+const checkExposed = (config: Config, file: string) => {
+	const exposed = config.relay.exposed;
+	if (!exposed) {
+		return;
+	}
+	const fail = (problem: string) => new XCliError("usage", `Invalid config ${file}: relay.exposed ${problem}`);
+	if (exposed.ops.length === 0) {
+		throw fail("needs at least one operation in ops");
+	}
+	for (const name of exposed.ops) {
+		const operation = findOperation(name);
+		if (!operation) {
+			throw fail(`lists ${name}, which is not in the registry`);
+		}
+		if (operation.access !== "read") {
+			throw fail(`lists ${name}, which is not a read`);
+		}
+	}
+	const remote = Object.entries(config.accounts)
+		.filter(([, value]) => isRemote(value))
+		.map(([name]) => name);
+	if (remote.length > 0) {
+		throw fail(`cannot sit beside the remote accounts ${remote.join(", ")}`);
+	}
+};
+
+// The file may set any subset; nested objects merge over the defaults. When it lists accounts, only those exist,
+// each merged over its default of the same name.
 export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
 	const file = configPath(env);
 	let partial: Record<string, any> = {};
@@ -112,6 +170,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
 			throw new XCliError("usage", `Cannot read config ${file}: ${(error as Error).message}`);
 		}
 	}
+	const listed = partial.accounts;
 	const merged = {
 		...defaultConfig,
 		...partial,
@@ -119,17 +178,23 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
 		browser: { ...defaultConfig.browser, ...partial.browser },
 		timeouts: { ...defaultConfig.timeouts, ...partial.timeouts },
 		pacing: { ...defaultConfig.pacing, ...partial.pacing },
-		accounts: Object.fromEntries(
-			Object.entries({ ...defaultConfig.accounts, ...partial.accounts }).map(([name, value]) => [
-				name,
-				{ ...(defaultConfig.accounts[name] ?? {}), ...(value as object) },
-			]),
-		),
+		accounts:
+			listed === undefined
+				? defaultConfig.accounts
+				: typeof listed === "object" && listed !== null
+					? Object.fromEntries(
+							Object.entries(listed).map(([name, value]) => [
+								name,
+								{ ...(defaultConfig.accounts[name] ?? {}), ...(value as object) },
+							]),
+						)
+					: listed,
 	};
 	const parsed = schema.safeParse(merged);
 	if (!parsed.success) {
 		throw new XCliError("usage", `Invalid config ${file}: ${parsed.error.message}`);
 	}
+	checkExposed(parsed.data, file);
 	return parsed.data;
 };
 
