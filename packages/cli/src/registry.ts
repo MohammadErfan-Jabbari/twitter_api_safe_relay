@@ -2,7 +2,7 @@
 // an operation missing here (posting, liking, following, messaging) cannot be sent, whatever the caller asks.
 import { z } from "zod";
 import { XCliError } from "./errors.ts";
-import { folderPage, list, listPage, tweetPage, user, userPage } from "./extract.ts";
+import { conversation, folderPage, list, listPage, tweetPage, user, userPage } from "./extract.ts";
 
 export type GraphQLSpec = { kind: "graphql"; operationName: string; variables: (args: any) => Record<string, unknown> };
 export type RestSpec = {
@@ -17,7 +17,7 @@ export type RestSpec = {
 
 export type Operation<A extends z.ZodType = z.ZodType> = {
 	access: "read" | "write";
-	// Searches get bird's longer floor. No operation in the first version searches.
+	// Searches get bird's longer floor between each other (search.timeline)
 	search?: boolean;
 	// Bookmark folders are an X Premium feature
 	premium?: boolean;
@@ -32,6 +32,13 @@ export type Operation<A extends z.ZodType = z.ZodType> = {
 const op = <A extends z.ZodType>(operation: Operation<A>) => operation;
 
 const id = z.string().regex(/^\d{1,25}$/, "must be a numeric id");
+// A post is named by its id or by the URL X shows for it. The URL becomes its id, so a malformed one fails like any
+// other bad argument.
+const statusUrl = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,15}\/status\/(\d{1,25})(?:[/?#]|$)/;
+const tweetId = z
+	.string()
+	.transform((value) => statusUrl.exec(value)?.[1] ?? value)
+	.pipe(id);
 const count = z.number().int().min(1).max(100).default(20);
 const cursor = z.string().min(1).max(1000).optional();
 const name = z.string().min(1).max(25);
@@ -166,6 +173,51 @@ export const registry = {
 			}),
 		},
 		extract: tweetPage,
+	}),
+	"search.timeline": op({
+		access: "read",
+		search: true,
+		args: z
+			.object({
+				// The search box as typed: X's operators (from:, since:, min_faves:, "exact phrase") are part of it
+				query: z.string().min(1).max(500),
+				product: z.enum(["Top", "Latest"]).default("Top"),
+				...page,
+			})
+			.strict(),
+		request: {
+			kind: "graphql",
+			operationName: "SearchTimeline",
+			// The keys X's web app sends (recorded in packages/server/requests.ndjson)
+			variables: (args) => ({
+				rawQuery: args.query,
+				count: args.count,
+				querySource: "typed_query",
+				product: args.product,
+				...withCursor(args),
+			}),
+		},
+		extract: tweetPage,
+	}),
+	"tweet.detail": op({
+		access: "read",
+		args: z.object({ tweetId }).strict(),
+		request: {
+			kind: "graphql",
+			operationName: "TweetDetail",
+			// The variables X's web app sends (recorded in packages/server/requests.ndjson)
+			variables: (args) => ({
+				focalTweetId: args.tweetId,
+				with_rux_injections: false,
+				rankingMode: "Relevance",
+				includePromotedContent: false,
+				withCommunity: true,
+				withQuickPromoteEligibilityTweetFields: true,
+				withBirdwatchNotes: true,
+				withVoice: true,
+			}),
+		},
+		extract: (response, args) => conversation(response, args.tweetId),
 	}),
 	"lists.mine": op({
 		access: "read",

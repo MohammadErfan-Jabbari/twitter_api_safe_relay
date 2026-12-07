@@ -24,4 +24,14 @@ describe("refusalOf", () => {
 
 		expect(refusal.toJSON()).toMatchObject({ type: "x_error", status: 404, codes: [34] });
 	});
+
+	it("reads code 144 as a missing post, whatever the operation and status", () => {
+		const viewer = findOperation("account.viewer")!;
+
+		for (const status of [200, 404]) {
+			const refusal = refusalOf("account.viewer", viewer, status, [144], "_Missing: No status found with that ID.");
+
+			expect(refusal.toJSON()).toMatchObject({ type: "not_found", status, codes: [144] });
+		}
+	});
 });

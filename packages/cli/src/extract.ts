@@ -2,6 +2,8 @@
 // legacy to core in 2025), so each reader tries the known places and the timeline reader finds the
 // instructions array wherever the operation nests it.
 
+import { XCliError } from "./errors.ts";
+
 type Json = any;
 
 export type Page<T> = { items: T[]; cursor: string | undefined };
@@ -211,6 +213,34 @@ const compact = <T>(values: (T | undefined)[]) => values.filter((value): value i
 export const tweetPage = (response: Json): Page<Tweet> => {
 	const { contents, cursor } = timelineItems(response);
 	return { items: compact(contents.map((c) => tweet(c.itemContent.tweet_results?.result))), cursor };
+};
+
+// A TweetDetail answer: the posts above the focal one (oldest first), the focal post, and its replies. X adds
+// related posts, ads and cursors around them; they are not part of the conversation. A focal post that was
+// deleted comes as a tombstone, which `tweet` reads as no post.
+export const conversation = (response: Json, focalId: string) => {
+	const thread: Tweet[] = [];
+	const replies: Tweet[] = [];
+	let focal: Tweet | undefined;
+	for (const { itemContent, entryId } of timelineItems(response).contents) {
+		const found = tweet(itemContent.tweet_results?.result);
+		if (!found) {
+			continue;
+		}
+		if (entryId.startsWith("conversationthread-")) {
+			replies.push(found);
+		} else if (entryId.startsWith("tweet-")) {
+			if (found.id === focalId) {
+				focal = found;
+			} else if (!focal) {
+				thread.push(found);
+			}
+		}
+	}
+	if (!focal) {
+		throw new XCliError("not_found", `No post ${focalId}`);
+	}
+	return { tweet: focal, thread, replies };
 };
 
 export const userPage = (response: Json): Page<NonNullable<ReturnType<typeof user>>> => {

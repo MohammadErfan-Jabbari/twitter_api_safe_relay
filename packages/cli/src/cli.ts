@@ -9,9 +9,10 @@ import type { OperationName } from "./registry.ts";
 const usage = `x-cli <command> --account <name> [options]
 
 Reads:   whoami | health | home [-n N] | lists [-n N] | list read <id> [-n N] | list members <id> [-n N]
-         bookmarks [--folder <id>] [-n N | --all] | bookmark-folders | following [--user <name>] [-n N] | settings
-Paging:  home, lists, list read|members, bookmarks and following take --cursor <value> to continue a read from
-         the "cursor" a result gave. bookmarks --all reads to the end, 100 a page, 2 s apart, 300 pages at most.
+         search "<query>" [--latest] [-n N] | bookmarks [--folder <id>] [-n N | --all] | bookmark-folders
+         following [--user <name>] [-n N] | settings | tweet <id-or-url>
+Paging:  home, lists, list read|members, search, bookmarks and following take --cursor <value> to continue a read
+         from the "cursor" a result gave. bookmarks --all reads to the end, 100 a page, 2 s apart, 300 pages at most.
          A read that fails after some pages prints what it read, with "cursor" and "error", and exits non-zero.
 Lists:   list create <name> [--description <text>] [--public] | list update <id> [--name <name>]
          [--description <text>] [--public|--private] | list delete <id> | list add|remove <id> <user>
@@ -76,6 +77,14 @@ const arg = (ctx: Context, index: number, what: string) => {
 	return value;
 };
 
+// The one argument of search and tweet. An unquoted query would lose every word after the first.
+const only = (ctx: Context, what: string) => {
+	if (ctx.positionals.length > 2) {
+		throw new XCliError("usage", `${ctx.positionals[0]} takes one ${what}; quote it if it has spaces`);
+	}
+	return arg(ctx, 1, what);
+};
+
 const userIdOf = async (ctx: Context, screenName: string) =>
 	(await call(ctx, "user.lookup", { screenName: screenName.replace(/^@/, "") })).id as string;
 
@@ -100,6 +109,12 @@ const commands: Record<string, (ctx: Context) => Promise<unknown>> = {
 	health: (ctx) => relayRequest(ctx.config, "/v1/health", { account: ctx.account }),
 	home: (ctx) => collect(ctx, "home.following", {}),
 	lists: (ctx) => collect(ctx, "lists.mine", {}),
+	search: (ctx) =>
+		collect(ctx, "search.timeline", { query: only(ctx, "query"), product: ctx.values.latest ? "Latest" : "Top" }),
+	tweet: async (ctx) => ({
+		account: ctx.account,
+		...(await call(ctx, "tweet.detail", { tweetId: only(ctx, "post id or URL") })),
+	}),
 	bookmarks: (ctx) =>
 		ctx.values.folder
 			? collect(ctx, "bookmarks.folder", { folderId: ctx.values.folder })
@@ -192,7 +207,7 @@ const commands: Record<string, (ctx: Context) => Promise<unknown>> = {
 };
 
 const isPaged = (command: string, sub: string | undefined) =>
-	["home", "lists", "bookmarks", "following"].includes(command) ||
+	["home", "lists", "search", "bookmarks", "following"].includes(command) ||
 	(command === "list" && (sub === "read" || sub === "members"));
 
 const main = async (argv: string[]) => {
@@ -206,6 +221,7 @@ const main = async (argv: string[]) => {
 			folder: { type: "string" },
 			cursor: { type: "string" },
 			all: { type: "boolean" },
+			latest: { type: "boolean" },
 			user: { type: "string" },
 			name: { type: "string" },
 			description: { type: "string" },
@@ -234,11 +250,17 @@ const main = async (argv: string[]) => {
 	if (values.all && command !== "bookmarks") {
 		throw new XCliError("usage", "--all works only with bookmarks");
 	}
+	if (values.latest && command !== "search") {
+		throw new XCliError("usage", "--latest works only with search");
+	}
 	if (values.all && values.n !== undefined) {
 		throw new XCliError("usage", "Choose -n or --all");
 	}
 	if (values.cursor !== undefined && !isPaged(command, positionals[1])) {
-		throw new XCliError("usage", "--cursor continues a read: home, lists, list read|members, bookmarks or following");
+		throw new XCliError(
+			"usage",
+			"--cursor continues a read: home, lists, list read|members, search, bookmarks or following",
+		);
 	}
 	const account = values.account;
 	if (!account) {
