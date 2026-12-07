@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { errorTypes, isErrorType } from "../src/errors.ts";
+import { errorTypes, exitCodeOf, httpStatusOf, isErrorType } from "../src/errors.ts";
 
 describe("isErrorType", () => {
 	it("accepts the listed types and nothing an object inherits", () => {
@@ -11,6 +11,14 @@ describe("isErrorType", () => {
 			false,
 			false,
 		]);
+	});
+});
+
+describe("unauthorized", () => {
+	it("is a usage-class failure that a relay answers with 401", () => {
+		expect(isErrorType("unauthorized")).toBe(true);
+		expect(exitCodeOf("unauthorized")).toBe(2);
+		expect(httpStatusOf("unauthorized")).toBe(401);
 	});
 });
 

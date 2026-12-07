@@ -69,6 +69,7 @@ A caller branches on the error's `type`. The exit code groups the types.
 | `unknown_operation` | 2 | The operation is not in the registry, so it cannot be sent |
 | `invalid_arguments` | 2 | The operation does not take these arguments, or X does not take this value |
 | `forbidden_host` | 2 | A relay request whose Host is not 127.0.0.1 or localhost on the relay's port |
+| `unauthorized` | 2 | An exposed relay got no key, or a wrong one |
 | `relay_unreachable` | 3 | The relay did not start or answer |
 | `browser_down` | 3 | Moli did not start, or went away during a request |
 | `timeout` | 4 | A step passed its deadline; `step` names it |
