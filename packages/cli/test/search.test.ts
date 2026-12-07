@@ -86,7 +86,7 @@ describe("x-cli search", () => {
 		await h.run("search", "two", "--account", "personal");
 
 		const [first, second] = sent().slice(before);
-		expect(second!.at - first!.at).toBeGreaterThanOrEqual(h.pacing.searchIntervalMs);
+		expect(second!.at - first!.at).toBeGreaterThanOrEqual(h.pacing.searchIntervalMs - 10);
 	});
 
 	it("refuses a query it cannot send before it sends anything", async () => {

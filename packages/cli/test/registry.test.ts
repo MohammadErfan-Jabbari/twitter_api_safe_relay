@@ -38,6 +38,7 @@ describe("registry", () => {
 			"https://www.x.com/some_one/status/7002?s=20",
 			"https://twitter.com/someone/status/7002/photo/1",
 			"https://mobile.twitter.com/someone/status/7002#top",
+			"https://www.twitter.com/someone/status/7002",
 		];
 		const bad = ["", "abc", "http://x.com/a/status/7002", "https://x.com/a/status/", "https://evil.test/a/status/7002"];
 

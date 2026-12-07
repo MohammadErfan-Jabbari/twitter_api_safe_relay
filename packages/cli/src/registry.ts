@@ -35,7 +35,7 @@ const id = z.string().regex(/^\d{1,25}$/, "must be a numeric id");
 // A post is named by its id or by the URL X shows for it. The URL becomes its id, so a malformed one fails like any
 // other bad argument.
 const statusUrl =
-	/^https:\/\/(?:x|twitter|mobile\.twitter|www\.x)\.com\/[A-Za-z0-9_]{1,15}\/status\/(\d{1,25})(?:[/?#]|$)/;
+	/^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,15}\/status\/(\d{1,25})(?:[/?#]|$)/;
 const tweetId = z
 	.string()
 	.transform((value) => statusUrl.exec(value)?.[1] ?? value)
