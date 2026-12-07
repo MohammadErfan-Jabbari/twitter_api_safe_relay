@@ -32,6 +32,8 @@ export const startHarness = async (
 		relayStartMs: 15_000,
 		...overrides.timeouts,
 	};
+	// Shorter than production's floors, so the suite stays quick. The search floor is 1 s instead of bird's 5 s.
+	const pacing = { writeIntervalMs: 400, pageIntervalMs: 300, searchIntervalMs: 1_000 };
 	const config = {
 		stateDir,
 		relay: { host: "127.0.0.1", port: ports.relay },
@@ -42,7 +44,7 @@ export const startHarness = async (
 		},
 		timeouts,
 		idleMs: 5 * 60_000,
-		pacing: { writeIntervalMs: 400, pageIntervalMs: 300 },
+		pacing,
 		accounts: {
 			personal: { cookieEnv: "XT_PERSONAL", screenName: "mock_personal" },
 			pro: { cookieEnv: "XT_PRO", screenName: "mock_pro" },
@@ -119,5 +121,5 @@ export const startHarness = async (
 		fs.rmSync(stateDir, { recursive: true, force: true });
 	};
 
-	return { mock, run, relay, ours, stop, stateDir, timeouts, ports };
+	return { mock, run, relay, ours, stop, stateDir, timeouts, ports, pacing };
 };

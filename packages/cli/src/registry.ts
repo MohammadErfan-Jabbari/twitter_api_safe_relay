@@ -17,7 +17,7 @@ export type RestSpec = {
 
 export type Operation<A extends z.ZodType = z.ZodType> = {
 	access: "read" | "write";
-	// Searches get bird's longer floor. No operation in the first version searches.
+	// Searches get bird's longer floor between each other (search.timeline)
 	search?: boolean;
 	// Bookmark folders are an X Premium feature
 	premium?: boolean;
@@ -162,6 +162,31 @@ export const registry = {
 				includePromotedContent: false,
 				requestContext: "launch",
 				enableRanking: false,
+				...withCursor(args),
+			}),
+		},
+		extract: tweetPage,
+	}),
+	"search.timeline": op({
+		access: "read",
+		search: true,
+		args: z
+			.object({
+				// The search box as typed: X's operators (from:, since:, min_faves:, "exact phrase") are part of it
+				query: z.string().min(1).max(500),
+				product: z.enum(["Top", "Latest"]).default("Top"),
+				...page,
+			})
+			.strict(),
+		request: {
+			kind: "graphql",
+			operationName: "SearchTimeline",
+			// The keys X's web app sends (recorded in packages/server/requests.ndjson)
+			variables: (args) => ({
+				rawQuery: args.query,
+				count: args.count,
+				querySource: "typed_query",
+				product: args.product,
 				...withCursor(args),
 			}),
 		},

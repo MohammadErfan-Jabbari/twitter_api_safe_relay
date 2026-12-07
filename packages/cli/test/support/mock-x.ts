@@ -47,6 +47,8 @@ const operations: [string, "query" | "mutation", string[]][] = [
 	["DeleteBookmarkFolder", "mutation", []],
 	["bookmarkTweetToFolder", "mutation", []],
 	["RemoveTweetFromBookmarkFolder", "mutation", []],
+	["SearchTimeline", "query", ["mock_feature_timeline", "mock_feature_search"]],
+	["TweetDetail", "query", ["mock_feature_timeline", "mock_feature_detail"]],
 	// On the page but not in x-cli's registry
 	["CreateTweet", "mutation", ["mock_feature_tweet"]],
 ];
@@ -246,6 +248,29 @@ const tweetTimeline = (cursor: string | undefined, prefix: string) => {
 	return { timeline: { instructions: [{ type: "TimelineAddEntries", entries }] } };
 };
 
+// 20 results a page, 3 pages, worded after the query and the tab so a test can tell what X was asked. Like X, a
+// Top cursor sits beside the Bottom one, and the Bottom one is the next page.
+const searchTimeline = (v: Record<string, any>) => {
+	const page = v.cursor ? Number(String(v.cursor).replace("search-page-", "")) : 0;
+	const entries: unknown[] = Array.from({ length: 20 }, (_, i) =>
+		tweetEntry(`6${page * 20 + i + 1}`, "mock_author", `${v.product} result ${page * 20 + i + 1} for ${v.rawQuery}`),
+	);
+	entries.push({
+		entryId: "cursor-top-0",
+		content: { entryType: "TimelineTimelineCursor", cursorType: "Top", value: "search-top" },
+	});
+	if (page < 2) {
+		entries.push(cursorEntry(`search-page-${page + 1}`));
+	}
+	return {
+		data: {
+			search_by_raw_query: {
+				search_timeline: { timeline: { instructions: [{ type: "TimelineAddEntries", entries }] } },
+			},
+		},
+	};
+};
+
 export const startMockX = async (port: number) => {
 	const queryIds = Object.fromEntries(
 		operations.map(([name]) => [name, `${crypto.randomBytes(8).toString("base64url")}${name.length}`]),
@@ -361,6 +386,8 @@ export const startMockX = async (port: number) => {
 				return json(response, 200, { data: { bookmark_timeline_v2: tweetTimeline(v.cursor, "5") } });
 			case "BookmarkFolderTimeline":
 				return json(response, 200, { data: { bookmark_collection_timeline: tweetTimeline(v.cursor, "8") } });
+			case "SearchTimeline":
+				return json(response, 200, searchTimeline(v));
 			case "Following": {
 				const entries = ["ann", "bob", "cat"].map((name, i) => userEntry(`${v.userId}0${i}`, name));
 				return json(response, 200, {
