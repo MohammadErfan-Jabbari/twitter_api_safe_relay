@@ -271,6 +271,48 @@ const searchTimeline = (v: Record<string, any>) => {
 	};
 };
 
+// A module entry, as X groups a conversation's replies: each item carries the entry's id as a prefix of its own
+const moduleEntry = (entryId: string, items: [id: string, screenName: string, text: string][]) => ({
+	entryId,
+	content: {
+		entryType: "TimelineTimelineModule",
+		items: items.map(([id, screenName, text]) => ({
+			entryId: `${entryId}-tweet-${id}`,
+			item: { itemContent: tweetEntry(id, screenName, text).content.itemContent },
+		})),
+	},
+});
+
+const detailEntries = (focal: string): unknown[] => {
+	// 7100 is a post its author deleted: X leaves a tombstone where it stood
+	if (focal === "7100") {
+		const gone = tweetEntry("7100", "mock_author", "");
+		gone.content.itemContent.tweet_results.result = { __typename: "TweetTombstone" } as any;
+		return [gone];
+	}
+	// 7300 is a post X sends no entry for
+	if (focal === "7300") {
+		return [cursorEntry("nothing")];
+	}
+	// The thread above the focal post, the focal post, its reply modules, then what X adds around them
+	return [
+		tweetEntry("7000", "mock_root", "thread root"),
+		tweetEntry("7001", "mock_author", "thread parent"),
+		tweetEntry(focal, "mock_author", `focal ${focal}`),
+		moduleEntry("conversationthread-1", [
+			["7003", "mock_replier", "first reply"],
+			["7004", "mock_author", "reply to the first reply"],
+		]),
+		moduleEntry("conversationthread-2", [["7005", "mock_other", "second reply"]]),
+		moduleEntry("tweetdetailrelatedtweets-1", [["7900", "mock_stranger", "a related post"]]),
+		{
+			entryId: "promoted-tweet-7901",
+			content: tweetEntry("7901", "mock_advertiser", "an ad").content,
+		},
+		cursorEntry("more-replies"),
+	];
+};
+
 export const startMockX = async (port: number) => {
 	const queryIds = Object.fromEntries(
 		operations.map(([name]) => [name, `${crypto.randomBytes(8).toString("base64url")}${name.length}`]),
@@ -388,6 +430,18 @@ export const startMockX = async (port: number) => {
 				return json(response, 200, { data: { bookmark_collection_timeline: tweetTimeline(v.cursor, "8") } });
 			case "SearchTimeline":
 				return json(response, 200, searchTimeline(v));
+			case "TweetDetail":
+				// 7200 is a post that never existed: X answers with error 144 and no data
+				if (v.focalTweetId === "7200") {
+					return json(response, 200, { errors: [{ message: "_Missing: No status found with that ID.", code: 144 }] });
+				}
+				return json(response, 200, {
+					data: {
+						threaded_conversation_with_injections_v2: {
+							instructions: [{ type: "TimelineAddEntries", entries: detailEntries(String(v.focalTweetId)) }],
+						},
+					},
+				});
 			case "Following": {
 				const entries = ["ann", "bob", "cat"].map((name, i) => userEntry(`${v.userId}0${i}`, name));
 				return json(response, 200, {

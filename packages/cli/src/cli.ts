@@ -10,7 +10,7 @@ const usage = `x-cli <command> --account <name> [options]
 
 Reads:   whoami | health | home [-n N] | lists [-n N] | list read <id> [-n N] | list members <id> [-n N]
          search "<query>" [--latest] [-n N] | bookmarks [--folder <id>] [-n N | --all] | bookmark-folders
-         following [--user <name>] [-n N] | settings
+         following [--user <name>] [-n N] | settings | tweet <id-or-url>
 Paging:  home, lists, list read|members, search, bookmarks and following take --cursor <value> to continue a read
          from the "cursor" a result gave. bookmarks --all reads to the end, 100 a page, 2 s apart, 300 pages at most.
          A read that fails after some pages prints what it read, with "cursor" and "error", and exits non-zero.
@@ -77,6 +77,14 @@ const arg = (ctx: Context, index: number, what: string) => {
 	return value;
 };
 
+// The one argument of search and tweet. An unquoted query would lose every word after the first.
+const only = (ctx: Context, what: string) => {
+	if (ctx.positionals.length > 2) {
+		throw new XCliError("usage", `${ctx.positionals[0]} takes one ${what}; quote it if it has spaces`);
+	}
+	return arg(ctx, 1, what);
+};
+
 const userIdOf = async (ctx: Context, screenName: string) =>
 	(await call(ctx, "user.lookup", { screenName: screenName.replace(/^@/, "") })).id as string;
 
@@ -101,15 +109,12 @@ const commands: Record<string, (ctx: Context) => Promise<unknown>> = {
 	health: (ctx) => relayRequest(ctx.config, "/v1/health", { account: ctx.account }),
 	home: (ctx) => collect(ctx, "home.following", {}),
 	lists: (ctx) => collect(ctx, "lists.mine", {}),
-	search: (ctx) => {
-		if (ctx.positionals.length > 2) {
-			throw new XCliError("usage", 'search takes one query: quote it, as in search "from:a lang:en"');
-		}
-		return collect(ctx, "search.timeline", {
-			query: arg(ctx, 1, "query"),
-			product: ctx.values.latest ? "Latest" : "Top",
-		});
-	},
+	search: (ctx) =>
+		collect(ctx, "search.timeline", { query: only(ctx, "query"), product: ctx.values.latest ? "Latest" : "Top" }),
+	tweet: async (ctx) => ({
+		account: ctx.account,
+		...(await call(ctx, "tweet.detail", { tweetId: only(ctx, "post id or URL") })),
+	}),
 	bookmarks: (ctx) =>
 		ctx.values.folder
 			? collect(ctx, "bookmarks.folder", { folderId: ctx.values.folder })

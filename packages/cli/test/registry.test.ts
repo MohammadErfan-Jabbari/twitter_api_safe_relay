@@ -31,6 +31,24 @@ describe("registry", () => {
 		}
 	});
 
+	it("reads a post's id from a bare id or from an x.com status URL", () => {
+		const detail = findOperation("tweet.detail")!;
+		const urls = [
+			"https://x.com/someone/status/7002",
+			"https://www.x.com/some_one/status/7002?s=20",
+			"https://twitter.com/someone/status/7002/photo/1",
+			"https://mobile.twitter.com/someone/status/7002#top",
+		];
+		const bad = ["", "abc", "http://x.com/a/status/7002", "https://x.com/a/status/", "https://evil.test/a/status/7002"];
+
+		for (const value of ["7002", ...urls]) {
+			expect(detail.args.safeParse({ tweetId: value })).toMatchObject({ success: true, data: { tweetId: "7002" } });
+		}
+		for (const value of bad) {
+			expect(detail.args.safeParse({ tweetId: value }).success).toBe(false);
+		}
+	});
+
 	it("rejects arguments the operation does not take", () => {
 		const create = findOperation("list.create")!;
 
