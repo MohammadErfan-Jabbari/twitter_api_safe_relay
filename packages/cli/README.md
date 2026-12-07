@@ -1,10 +1,12 @@
 # x-cli
 
-A command for two X accounts that reads, manages lists and bookmark folders, and changes account settings. It cannot post. It works through the relay's browser bridge: X's own web client, in a signed-in page, sends every request.
+A command for two X accounts that reads, searches X, manages lists and bookmark folders, and changes account settings. It cannot post. It works through the relay's browser bridge: X's own web client, in a signed-in page, sends every request.
 
 ```sh
 x-cli lists --account personal
 x-cli home --account pro -n 20
+x-cli search 'from:someone "exact phrase"' --latest --account personal
+x-cli tweet https://x.com/someone/status/1234567890 --account personal
 x-cli list create reading --account pro        # private unless --public
 ```
 
@@ -20,10 +22,20 @@ Every command except `serve` and `stop` needs `--account`. There is no default a
 | `bookmarks [--folder <id>] [-n N \| --all]`, `bookmark-folders` | `folder create <name>`, `folder rename <id> <name>`, `folder delete <id>` |
 | `following [--user <name>] [-n N]` | `folder add\|remove <folder-id> <tweet-id>` |
 | `settings` | `settings set <field>=<value> ...` |
+| `search "<query>" [--latest] [-n N]` | |
+| `tweet <id-or-url>` | |
 
-**Long reads.** A read of a timeline (`home`, `lists`, `list read`, `list members`, `bookmarks`, `following`) returns `{account, count, items, cursor}`. `-n` takes 1 to 200 items and the default is 20. `cursor` is where the next page starts, and it is missing when the timeline ended. `--cursor <value>` starts a read from a cursor instead of the top. `bookmarks --all` reads every bookmark, with or without `--folder`. It asks for 100 a page and waits 2 s between pages (`pacing.pageIntervalMs`), so with the time X takes to answer, 1,000 bookmarks take about 40 s (2,332 took 94 s on a real account on 2026-12-04). It stops after 300 pages and returns `cursor`, so you continue with `--cursor`. `--all` works only on `bookmarks`, and not together with `-n`. When a page fails after an earlier page returned items, the command prints those items with `error` (the typed error) and `cursor` (the page that failed), and exits with that error's exit code. Run it again with `--cursor` to resume. A failure on the first page prints only `error`, as every other failure does.
+**Long reads.** A read of a timeline (`home`, `lists`, `list read`, `list members`, `search`, `bookmarks`, `following`) returns `{account, count, items, cursor}`. `-n` takes 1 to 200 items and the default is 20. `cursor` is where the next page starts, and it is missing when the timeline ended. `--cursor <value>` starts a read from a cursor instead of the top. `bookmarks --all` reads every bookmark, with or without `--folder`. It asks for 100 a page and waits 2 s between pages (`pacing.pageIntervalMs`), so with the time X takes to answer, 1,000 bookmarks take about 40 s (2,332 took 94 s on a real account on 2026-12-04). It stops after 300 pages and returns `cursor`, so you continue with `--cursor`. `--all` works only on `bookmarks`, and not together with `-n`. When a page fails after an earlier page returned items, the command prints those items with `error` (the typed error) and `cursor` (the page that failed), and exits with that error's exit code. Run it again with `--cursor` to resume. A failure on the first page prints only `error`, as every other failure does.
 
-**Searching bookmarks.** `x-cli` has no search. Search by meaning over every bookmark's text, photos and videos is built on `bookmarks --all` outside this repository, as `bin/oikos x search` in Oikos.
+**Search.** `search "<query>"` sends X's `SearchTimeline` and pages like the other timeline reads: it returns `{account, count, items, cursor}`, and `-n` and `--cursor` work as under Long reads. Quote the query, so it arrives as one argument. X gets it exactly as typed, so its search operators work: `from:`, `to:`, `since:YYYY-MM-DD`, `until:`, `min_faves:N`, `min_retweets:N`, `lang:`, `filter:media`, `"exact phrase"`, `a OR b` and `#tag`. `--latest` searches the Latest tab, newest first. Without it the search reads the Top tab, which X ranks. Each page is one search, so a search that needs several pages waits 5 s between them (`pacing.searchIntervalMs`), and so do two searches in a row on one account. What to expect from X:
+
+- Search is fuzzy. The same call returns different results and a different order each time, and every operator is a hint, not a guarantee: `since:`, `until:` and `min_faves:` all let results through past their limit. Check the text, date and author of what comes back, and read a post with `tweet` before you rely on it.
+- The Top tab bundles replies, and other people's thread roots, with the post that matched. So even `from:someone` can return a post by another author. An item carries no field that marks a reply, so check `author` and `text`.
+- `-filter:replies` on a compound query can make X return nothing, or unrelated posts. Leave it off and drop replies yourself.
+
+**Reading a post.** `tweet <id-or-url>` sends X's `TweetDetail` once and returns `{account, tweet, thread, replies}`. It takes a bare id or a status URL on `x.com`, `www.x.com`, `twitter.com` or `mobile.twitter.com`, such as `https://x.com/someone/status/1234567890`, and anything else is `invalid_arguments`. `tweet` is the post. `thread` holds the posts above it in the conversation, oldest first, and is empty when the post starts one. `replies` holds the first page of replies in the order X sends them, and the replies to those replies that X shows with them. Each is a post in the shape `bookmarks` prints: `id`, `author`, `text`, `createdAt`, `url`, and `media`, `card`, `links`, `retweetOf` and `quoted` when the post has them. X's related posts and ads are left out, and `tweet` has no `--cursor`, so it cannot read past the first page of replies. A deleted post, or an id X has no post for, is `not_found`.
+
+**Searching bookmarks.** `search` searches X, not an account's bookmarks. Search by meaning over every bookmark's text, photos and videos is built on `bookmarks --all` outside this repository, as `bin/oikos x search` in Oikos.
 
 `health` loads the account's page, returns the signed-in screen name, and reads the account's settings to prove that X accepts the page's request signature (`"signature": "accepted"`). Otherwise it returns a typed failure: `logged_out`, `challenge`, `client_not_found`, `signature_rejected`, `browser_down` or `timeout`. Bookmark folders are an X Premium feature. When X refuses a folder request for that reason, the command returns `premium_required`.
 
@@ -69,7 +81,7 @@ A caller branches on the error's `type`. The exit code groups the types.
 | `rate_limited` | 7 | X rate-limited the account; `retryAt` says when to try again |
 | `flagged` | 7 | X answered 226, 326 or 344 (automation suspected, account locked, or daily limit); the account rests for an hour |
 | `premium_required` | 8 | Bookmark folders need X Premium on this account |
-| `not_found` | 9 | No such account |
+| `not_found` | 9 | No such account, or no such post (X error 144, a deleted post, or a post `tweet` finds no entry for) |
 | `x_error` | 10 | X answered with an error this tool has no name for; `status` and `codes` say what X sent |
 | `internal` | 1 | A bug in x-cli |
 
