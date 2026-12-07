@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { tweet } from "../src/extract.ts";
+import { XCliError } from "../src/errors.ts";
+import { conversation, tweet } from "../src/extract.ts";
 
 const author = { __typename: "User", core: { screen_name: "someone", name: "Some One" } };
 
@@ -183,5 +184,69 @@ describe("tweet media, cards and links", () => {
 		expect(t).not.toHaveProperty("media");
 		expect(t).not.toHaveProperty("card");
 		expect(t).not.toHaveProperty("links");
+	});
+});
+
+const post = (id: string, extra: Record<string, unknown> = {}) => ({
+	__typename: "Tweet",
+	rest_id: id,
+	core: { user_results: { result: author } },
+	legacy: { full_text: `post ${id}`, created_at: "Wed Dec 03 10:00:00 +0000 2026" },
+	...extra,
+});
+
+const single = (entryId: string, tweetResult: unknown) => ({
+	entryId,
+	content: { itemContent: { itemType: "TimelineTweet", tweet_results: { result: tweetResult } } },
+});
+
+const group = (entryId: string, ...results: unknown[]) => ({
+	entryId,
+	content: { items: results.map((r) => ({ item: { itemContent: { tweet_results: { result: r } } } })) },
+});
+
+const detail = (...entries: unknown[]) => ({
+	data: { threaded_conversation_with_injections_v2: { instructions: [{ type: "TimelineAddEntries", entries }] } },
+});
+
+describe("conversation", () => {
+	it("splits a detail response into the posts above the focal one, the focal post and the replies", () => {
+		const response = detail(
+			single("tweet-1", post("1")),
+			single("tweet-2", post("2")),
+			single("tweet-3", post("3")),
+			group("conversationthread-9", post("4"), post("5")),
+			group("conversationthread-10", post("6")),
+			group("tweetdetailrelatedtweets-1", post("7")),
+			single("promoted-tweet-8", post("8")),
+			single("tweet-9", post("9")),
+			{ entryId: "cursor-bottom-1", content: { cursorType: "Bottom", value: "more" } },
+		);
+
+		const found = conversation(response, "3");
+
+		// Post 9 comes after the focal post, so it is not part of the thread above it
+		expect(found.thread.map((t) => t.id)).toEqual(["1", "2"]);
+		expect(found.tweet.id).toBe("3");
+		expect(found.replies.map((t) => t.id)).toEqual(["4", "5", "6"]);
+	});
+
+	it("finds the focal post wherever X wraps it, and keeps no thread when it opens one", () => {
+		const wrapped = { __typename: "TweetWithVisibilityResults", tweet: post("3") };
+
+		const found = conversation(detail(single("tweet-3", wrapped)), "3");
+
+		expect(found.tweet.id).toBe("3");
+		expect(found.thread).toEqual([]);
+		expect(found.replies).toEqual([]);
+	});
+
+	it("throws not_found when the focal post is a tombstone or has no entry", () => {
+		const tombstone = detail(single("tweet-1", post("1")), single("tweet-3", { __typename: "TweetTombstone" }));
+
+		for (const response of [tombstone, detail(single("tweet-1", post("1"))), {}]) {
+			expect(() => conversation(response, "3")).toThrow(XCliError);
+			expect(() => conversation(response, "3")).toThrow("No post 3");
+		}
 	});
 });
