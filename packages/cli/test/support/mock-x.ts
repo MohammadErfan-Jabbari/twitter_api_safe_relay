@@ -4,6 +4,7 @@
 //   no auth_token -> redirect to the login page    "challenge" -> redirect to /account/access
 //   "hang"        -> API requests never answer      "basic"     -> bookmark folders answer 403 (no Premium)
 //   "overloaded"  -> API requests answer 503 with a page that is not JSON
+//   "slowish"     -> API requests answer, but slowishMs late
 //   "stale"       -> the page signs with a stale key, so every signature is wrong
 //   "ratelimit"   -> a Bookmarks request that carries a cursor answers 429 with rate-limit headers
 // The page also reports to /probe how the functions x-cli replaces look to its own scripts.
@@ -312,6 +313,9 @@ const detailEntries = (focal: string): unknown[] => {
 		cursorEntry("more-replies"),
 	];
 };
+
+// How late a "slowish" session's API requests answer
+export const slowishMs = 2_500;
 
 export const startMockX = async (port: number) => {
 	const queryIds = Object.fromEntries(
@@ -632,24 +636,31 @@ export const startMockX = async (port: number) => {
 				held.push(response);
 				return;
 			}
-			if (authToken === "overloaded") {
-				response.writeHead(503, { "content-type": "text/html" });
-				return response.end(page("<p>Over capacity</p>"));
-			}
-			if (graphql && queryIds[graphql[2]!] !== graphql[1]) {
-				return json(response, 404, { errors: [{ message: "Query not found" }] });
-			}
-			if (url.pathname === "/i/api/1.1/account/settings.json") {
-				if (request.headers["x-client-transaction-id"] !== signature) {
-					return json(response, 404, { errors: [{ message: "Sorry, that page does not exist", code: 34 }] });
+			const reply = () => {
+				if (authToken === "overloaded") {
+					response.writeHead(503, { "content-type": "text/html" });
+					return response.end(page("<p>Over capacity</p>"));
 				}
-				const settings = settingsOf(authToken);
-				if (record.method === "POST") {
-					applySettings(settings, record.form ?? {});
+				if (graphql && queryIds[graphql[2]!] !== graphql[1]) {
+					return json(response, 404, { errors: [{ message: "Query not found" }] });
 				}
-				return json(response, 200, settings);
+				if (url.pathname === "/i/api/1.1/account/settings.json") {
+					if (request.headers["x-client-transaction-id"] !== signature) {
+						return json(response, 404, { errors: [{ message: "Sorry, that page does not exist", code: 34 }] });
+					}
+					const settings = settingsOf(authToken);
+					if (record.method === "POST") {
+						applySettings(settings, record.form ?? {});
+					}
+					return json(response, 200, settings);
+				}
+				return answer(record, response);
+			};
+			if (authToken === "slowish") {
+				setTimeout(reply, slowishMs);
+				return;
 			}
-			return answer(record, response);
+			reply();
 		});
 	});
 	await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));

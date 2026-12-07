@@ -69,6 +69,7 @@ A caller branches on the error's `type`. The exit code groups the types.
 | `unknown_operation` | 2 | The operation is not in the registry, so it cannot be sent |
 | `invalid_arguments` | 2 | The operation does not take these arguments, or X does not take this value |
 | `forbidden_host` | 2 | A relay request whose Host is not 127.0.0.1 or localhost on the relay's port |
+| `unauthorized` | 2 | An exposed relay got no key, or a wrong one |
 | `relay_unreachable` | 3 | The relay did not start or answer |
 | `browser_down` | 3 | Moli did not start, or went away during a request |
 | `timeout` | 4 | A step passed its deadline; `step` names it |
@@ -89,7 +90,7 @@ A caller branches on the error's `type`. The exit code groups the types.
 
 - **Registry.** `src/registry.ts` is the only list of operations. Each entry gives a name, read or write, the GraphQL operation or REST path, an argument schema, a variables builder and a response reader. The relay refuses any other name before it starts a browser. The writes are list create, update, delete, add member and remove member; bookmark folder create, rename, delete, add tweet and remove tweet; and account settings.
 - **Query IDs from the page.** The GraphQL query IDs and feature switches come from the webpack modules of the loaded x.com page (`src/page.ts`), not from a recorded catalog. The bridge keeps each module's original factory reachable for this (`packages/inject/setup.js`).
-- **Relay.** `x-cli serve` is a local HTTP server on 127.0.0.1 that owns the browser. It refuses any request whose Host header is not 127.0.0.1 or localhost on its port, so a web page that rebinds its domain to 127.0.0.1 cannot call it. The command starts it when it is not running. It runs one account's Moli browser at a time and serves one request at a time. After 3 minutes without a request, it stops the browser and exits, because X's page runs its own timers while it is open. x-cli itself runs nothing on a timer against X.
+- **Relay.** `x-cli serve` is a local HTTP server on 127.0.0.1 that owns the browser. It refuses any request whose Host header is not 127.0.0.1 or localhost on its port, so a web page that rebinds its domain to 127.0.0.1 cannot call it. The command starts it when it is not running. It runs one account's Moli browser at a time and serves one request at a time. After 3 minutes without a request, it stops the browser and exits, because X's page runs its own timers while it is open. An exposed relay stops the browser and keeps running ([Remote accounts](#remote-accounts-and-the-exposed-relay)). x-cli itself runs nothing on a timer against X.
 - **Pacing.** `src/pacing.ts` ports the request limiter of `transitive-bullshit/bird`: 100 ms between requests, 5 s between searches, and a 15-minute cooldown after a 429. Writes wait 10 s between each other, and the pages of a `--all` read 2 s. An account that X flags with error 226, 326 or 344 rests for an hour. The state lives in one file per account, under a lock, so separate processes share it.
 - **Deadlines.** Browser start, page load, client startup and every request have a deadline, so a dead or signed-out page gives a typed error instead of a hang.
 - **Signed requests.** X's page signs each request with an `x-client-transaction-id` header that it computes from a paused CSS animation. Moli does not apply animations to the computed style the page reads, so the page computed a wrong value, and X answered 404 (code 34) to the account settings request and to its own settings page. `src/animations.ts` computes those animation values in the page before X's scripts load, so the signature matches Chrome's. `test/animations.test.ts` checks this against 64 animations recorded from Chromium 156: the color matches exactly and the rotation to five decimal places, closer than the two places the signature uses. The replaced functions keep the natives' name, length and properties, and the page's own `Function.prototype.toString` prints them as native code. Two differences remain, and the proxies cannot remove them: a fresh frame's own `toString` prints each as `function () { [native code] }` without its name, and a stack trace taken inside one has two more frames than the native's.
@@ -104,6 +105,48 @@ Defaults suit one machine. `~/.config/x-relay/config.json` (or the file `X_CLI_C
 
 Session cookies come from the environment: `X_PERSONAL_AUTH_TOKEN` and `X_PERSONAL_CT0` for `personal`, `X_PRO_*` for `pro`. The relay sets them in the browser over CDP before the page opens. State, Moli profiles and logs live in `~/.local/state/x-relay/<account>/` (mode 700). The relay listens on port 9360, and Moli on 9361.
 
+## Remote accounts and the exposed relay
+
+One machine can hold an account's cookies and browser, and every other machine can use that account through it. The machine that holds the account runs an exposed relay. The others list the account as remote.
+
+**The exposed relay.** Its config lists the account with its cookies, as any local account, and sets `relay.exposed`:
+
+```json
+{
+  "accounts": { "agent": { "cookieEnv": "X_AGENT" } },
+  "relay": { "exposed": { "keyEnv": "X_CLI_REMOTE_KEY", "ops": ["search.timeline", "tweet.detail", "account.viewer"] } }
+}
+```
+
+`x-cli serve` starts it with `X_AGENT_AUTH_TOKEN`, `X_AGENT_CT0` and `X_CLI_REMOTE_KEY` in its environment. It still listens only on `relay.host` and `relay.port` (127.0.0.1:9360 unless set), so reach it from other machines through a tunnel that forwards to that port, such as `tailscale serve --tcp`.
+
+**A remote account.** The config of each other machine lists the account with where its relay is and the variable that holds the key:
+
+```json
+{ "accounts": { "agent": { "relay": { "url": "http://100.64.0.1:9362", "keyEnv": "X_CLI_REMOTE_KEY" } } } }
+```
+
+```sh
+x-cli search "streaming" -n 5 --account agent
+```
+
+An account is local (`cookieEnv`, with `screenName` and `homeUrl` if wanted) or remote (`relay`, with `screenName` if wanted), never both and never neither. When a file lists `accounts`, only those names exist: a machine that lists only `agent` has no `personal` or `pro`. Each listed name is merged over the default of the same name, so a remote account cannot be called `personal` or `pro`, whose defaults bring a `cookieEnv`. A config that fails these checks is a `usage` error.
+
+**The key.** An exposed relay asks every request for `Authorization: Bearer <key>`, where the key is the value of `relay.exposed.keyEnv`, and compares it in constant time. A missing or wrong key is `unauthorized` (HTTP 401). The key replaces the Host guard, which would refuse a tunnel's address. When that variable is unset or empty, `x-cli serve` fails at once with `usage` and never listens. A client reads the key from the variable that `relay.keyEnv` names, and an unset one is `usage`.
+
+**What is refused.** An exposed relay can only read:
+
+- Config load fails with `usage` when `ops` is empty, names an operation that is not in the registry or is a write, or when the config has a remote account.
+- `/v1/call` serves only the operations in `ops`, and answers any other, a write or a read that is not listed, with `unknown_operation` before a browser starts. It checks again that the operation is a read.
+- It mounts only `GET /health` and `POST /v1/call`. It has no `/v1/stop` and no `/v1/health`.
+- It serves only the accounts its config lists. Any other name is `unknown_account`.
+
+**Idle.** After `idleMs` without a call, an exposed relay stops its browser and keeps running, because nothing else starts it again. A call in progress is never cut: the time starts again when the last call ends. A request to `/health` does not count as a call.
+
+**Commands.** A call for a remote account goes to its `url` and never starts or probes a relay on this machine. If nothing answers there, the command fails with `relay_unreachable`. `health` has no remote form and fails with `usage`; run `whoami` to prove that the account works. `serve` and `stop` work only on this machine's relay.
+
+**Limit.** The relay has one browser and serves one call at a time, and its pacing holds across every machine that uses the account. Searches wait 5 s each, and a wait over 30 s is `rate_limited`, so several machines searching at once will see it. Honour `retryAt` and do not fan searches out.
+
 ## Tests
 
-`pnpm --filter twitter-api-safe-x-cli test` runs offline. A mock x.com page (`test/support/mock-x.ts`) serves a webpack chunk with fake operation modules and a fake API client. The real command, relay, Moli and bridge run against it. Moli must be at `~/.local/bin/moli`. The mock signs with an animation's reading recorded from real Chromium in `test/fixtures/chromium-animations.json`; `node test/support/record-chromium-animations.ts` records it again.
+`pnpm --filter twitter-api-safe-x-cli test` runs offline. A mock x.com page (`test/support/mock-x.ts`) serves a webpack chunk with fake operation modules and a fake API client. The real command, relay, Moli and bridge run against it. A second relay in exposed mode, with its own config and ports and a client config of remote accounts (`test/support/exposed.ts`), covers the key, the refusals and idle. Moli must be at `~/.local/bin/moli`. The mock signs with an animation's reading recorded from real Chromium in `test/fixtures/chromium-animations.json`; `node test/support/record-chromium-animations.ts` records it again.

@@ -1,7 +1,7 @@
 // x-cli: JSON on stdout. A failure prints {"error":{"type":…,"message":…}} and exits non-zero.
 import { parseArgs } from "node:util";
 import { relayRequest, stopRelay } from "./client.ts";
-import { type Config, loadConfig } from "./config.ts";
+import { type Config, isRemote, loadConfig } from "./config.ts";
 import { exitCodeOf, toXCliError, XCliError } from "./errors.ts";
 import { realClock } from "./pacing.ts";
 import type { OperationName } from "./registry.ts";
@@ -20,7 +20,8 @@ Folders: folder create <name> | folder rename <id> <name> | folder delete <id> |
 Settings: settings set <field>=<value> ...
 Relay:   serve | stop
 
-There is no default account: every command but serve and stop needs --account.`;
+There is no default account: every command but serve and stop needs --account. A remote account (see the README)
+sends to another machine's relay; serve and stop work only on this machine's.`;
 
 type Context = { config: Config; account: string; values: Record<string, any>; positionals: string[] };
 
@@ -106,7 +107,15 @@ const privacyOf = (ctx: Context) => {
 
 const commands: Record<string, (ctx: Context) => Promise<unknown>> = {
 	whoami: async (ctx) => ({ account: ctx.account, ...(await call(ctx, "account.viewer")) }),
-	health: (ctx) => relayRequest(ctx.config, "/v1/health", { account: ctx.account }),
+	health: (ctx) => {
+		if (isRemote(ctx.config.accounts[ctx.account]!)) {
+			throw new XCliError(
+				"usage",
+				`${ctx.account} is a remote account: its relay has no health check, so run whoami to prove it works`,
+			);
+		}
+		return relayRequest(ctx.config, "/v1/health", { account: ctx.account });
+	},
 	home: (ctx) => collect(ctx, "home.following", {}),
 	lists: (ctx) => collect(ctx, "lists.mine", {}),
 	search: (ctx) =>

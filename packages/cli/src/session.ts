@@ -6,7 +6,7 @@ import path from "node:path";
 import { type Browser, chromium, type Page, type Response } from "playwright";
 import { createTwitterBrowser, type TwitterApiProfileClient } from "twitter-api-safe-request";
 import { installAnimationSampling } from "./animations.ts";
-import { accountDir, type Config } from "./config.ts";
+import { accountDir, type Config, isRemote } from "./config.ts";
 import { XCliError } from "./errors.ts";
 import { AccountLimiter, type Clock, cooldownFromResponse, realClock } from "./pacing.ts";
 import { type OperationDefinition, pageStateOf, readOperationsInPage } from "./page.ts";
@@ -183,10 +183,19 @@ export const createSessions = (config: Config, options: { clock?: Clock; env?: N
 		fs.rmSync(pidFile, { force: true });
 	};
 
-	const homeUrlOf = (account: string) => config.accounts[account]?.homeUrl ?? config.browser.homeUrl;
+	// Sessions own only local accounts: a remote account lives behind another machine's relay and has no cookies here.
+	const localOf = (account: string) => {
+		const found = config.accounts[account];
+		if (!found || isRemote(found)) {
+			throw new XCliError("unknown_account", `No local account: ${account}`);
+		}
+		return found;
+	};
+
+	const homeUrlOf = (account: string) => localOf(account).homeUrl ?? config.browser.homeUrl;
 
 	const cookiesOf = (account: string) => {
-		const prefix = config.accounts[account]!.cookieEnv;
+		const prefix = localOf(account).cookieEnv;
 		const authToken = env[`${prefix}_AUTH_TOKEN`];
 		const ct0 = env[`${prefix}_CT0`];
 		if (!authToken || !ct0) {
@@ -339,7 +348,7 @@ export const createSessions = (config: Config, options: { clock?: Clock; env?: N
 		}
 		if (!slot) {
 			slot = await startSlot(account);
-			const expected = config.accounts[account]?.screenName;
+			const expected = localOf(account).screenName;
 			if (expected) {
 				const screenName = await readScreenName(slot);
 				if (screenName.toLowerCase() !== expected.toLowerCase()) {
