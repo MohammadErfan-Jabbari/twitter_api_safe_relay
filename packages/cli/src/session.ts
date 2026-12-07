@@ -105,6 +105,10 @@ export const refusalOf = (
 	codes: number[],
 	message: string,
 ): XCliError => {
+	// Code 144 means the same on every operation: the post asked for does not exist
+	if (codes.includes(144)) {
+		return new XCliError("not_found", "X has no post with that id", { status, codes });
+	}
 	if (operation.premium && (status === 403 || /premium|subscri|blue|verified/i.test(message))) {
 		return new XCliError("premium_required", "Bookmark folders need X Premium on this account", { status, message });
 	}
