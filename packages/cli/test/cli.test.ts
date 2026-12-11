@@ -78,7 +78,11 @@ describe("x-cli against a mock X page", () => {
 		const health = await h.run("health", "--account", "personal");
 		const whoami = await h.run("whoami", "--account", "personal");
 
-		expect(health.json).toMatchObject({ account: "personal", screenName: "mock_personal" });
+		expect(health.json).toMatchObject({
+			account: "personal",
+			screenName: "mock_personal",
+			page: expect.stringMatching(/\/i\/decks$/),
+		});
 		expect(whoami.json).toMatchObject({ account: "personal", screenName: "mock_personal", id: "1001" });
 	});
 
@@ -215,14 +219,21 @@ describe("x-cli against a mock X page", () => {
 	it("reports a logged-out page as logged_out within the deadline", async () => {
 		const run = await h.run("health", "--account", "ghost");
 
-		expect(run.json.error).toMatchObject({ type: "logged_out", cookies: "missing" });
+		expect(run.json.error).toMatchObject({
+			type: "logged_out",
+			cookies: "missing",
+			url: expect.stringContaining("/i/jf/onboarding/web"),
+		});
 		expect(run.ms).toBeLessThan(h.timeouts.browserStartMs + h.timeouts.navigationMs);
 	});
 
 	it("reports a challenge page as challenge", async () => {
 		const run = await h.run("health", "--account", "locked");
 
-		expect(run.json.error.type).toBe("challenge");
+		expect(run.json.error).toMatchObject({
+			type: "challenge",
+			url: expect.stringContaining("/account/access"),
+		});
 	});
 
 	it("reports a page whose app never starts as client_not_found within the deadline", async () => {

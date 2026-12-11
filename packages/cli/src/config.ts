@@ -94,7 +94,7 @@ export const defaultConfig: Config = {
 	browser: {
 		moliPath: path.join(home, ".local", "bin", "moli"),
 		port: 9361,
-		homeUrl: "https://x.com/home",
+		homeUrl: "https://x.com/i/decks",
 		extraArgs: [],
 	},
 	timeouts: {

@@ -116,3 +116,9 @@ describe("relay.exposed", () => {
 		expect(failure({ relay: { exposed: { ...exposed, keyEnv: "not a name" } } }).type).toBe("usage");
 	});
 });
+
+describe("browser", () => {
+	it("defaults homeUrl to https://x.com/i/decks", () => {
+		expect(load({}).browser.homeUrl).toBe("https://x.com/i/decks");
+	});
+});

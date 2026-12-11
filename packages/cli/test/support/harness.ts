@@ -39,7 +39,7 @@ export const startHarness = async (
 		relay: { host: "127.0.0.1", port: ports.relay },
 		browser: {
 			port: ports.browser,
-			homeUrl: `${mock.url}/home`,
+			homeUrl: `${mock.url}/i/decks`,
 			...(overrides.moliPath ? { moliPath: overrides.moliPath } : {}),
 		},
 		timeouts,

@@ -565,9 +565,9 @@ export const startMockX = async (port: number) => {
 	const server = http.createServer((request, response) => {
 		const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
 		const authToken = cookieOf(request, "auth_token");
-		if (url.pathname === "/home") {
+		if (url.pathname === "/i/decks") {
 			if (!authToken) {
-				response.writeHead(302, { location: "/i/flow/login" });
+				response.writeHead(302, { location: "/i/jf/onboarding/web?redirect_after_login=%2Fi%2Fdecks&mode=login" });
 				return response.end();
 			}
 			if (authToken === "challenge") {
@@ -589,7 +589,7 @@ export const startMockX = async (port: number) => {
 			response.writeHead(200, { "content-type": "text/javascript" });
 			return response.end(bundle);
 		}
-		if (url.pathname === "/i/flow/login" || url.pathname === "/account/access") {
+		if (url.pathname === "/i/jf/onboarding/web" || url.pathname === "/account/access") {
 			response.writeHead(200, { "content-type": "text/html" });
 			return response.end(page("<p>Sign in to X</p>"));
 		}
