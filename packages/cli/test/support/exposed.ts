@@ -30,7 +30,7 @@ export const startExposed = async (options: { offset: number; idleMs?: number; o
 		JSON.stringify({
 			stateDir: path.join(stateDir, "server"),
 			relay: { host: "127.0.0.1", port: ports.relay, exposed: { keyEnv: "XT_REMOTE_KEY", ops } },
-			browser: { port: ports.browser, homeUrl: `${mock.url}/home` },
+			browser: { port: ports.browser, homeUrl: `${mock.url}/i/decks` },
 			timeouts: {
 				browserStartMs: 15_000,
 				navigationMs: 10_000,
