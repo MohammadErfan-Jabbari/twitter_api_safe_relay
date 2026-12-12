@@ -585,6 +585,14 @@ export const startMockX = async (port: number) => {
 			response.writeHead(200, { "content-type": "text/html" });
 			return response.end(page("<p>Something went wrong.</p>"));
 		}
+		if (url.pathname === "/x-web") {
+			response.writeHead(200, { "content-type": "text/html", "x-server": "x-web" });
+			return response.end(page('<script type="module" src="/x-web/x-web/entry-client.js"></script>'));
+		}
+		if (url.pathname === "/x-web/x-web/entry-client.js") {
+			response.writeHead(200, { "content-type": "text/javascript" });
+			return response.end("");
+		}
 		if (url.pathname === "/main.js") {
 			response.writeHead(200, { "content-type": "text/javascript" });
 			return response.end(bundle);

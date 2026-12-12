@@ -74,9 +74,12 @@ describe("x-cli against a mock X page", () => {
 		expect(sent[0]!.features).toEqual(h.mock.features.ListsManagementPageTimeline);
 	});
 
-	it("proves sign-in with health and whoami", async () => {
+	it("proves sign-in with health and whoami, and supports --redact", async () => {
 		const health = await h.run("health", "--account", "personal");
 		const whoami = await h.run("whoami", "--account", "personal");
+		const healthRedacted = await h.run("health", "--account", "personal", "--redact");
+		const whoamiRedacted = await h.run("whoami", "--account", "personal", "--redact");
+		const redactElsewhere = await h.run("lists", "--account", "personal", "--redact");
 
 		expect(health.json).toMatchObject({
 			account: "personal",
@@ -84,6 +87,33 @@ describe("x-cli against a mock X page", () => {
 			page: expect.stringMatching(/\/i\/decks$/),
 		});
 		expect(whoami.json).toMatchObject({ account: "personal", screenName: "mock_personal", id: "1001" });
+		expect(healthRedacted.code).toBe(0);
+		expect(healthRedacted.json).toMatchObject({
+			account: "personal",
+			screenName: "<redacted>",
+			signature: "accepted",
+		});
+		expect(healthRedacted.stdout).not.toContain("mock_personal");
+		expect(whoamiRedacted.code).toBe(0);
+		expect(whoamiRedacted.json).toMatchObject({
+			account: "personal",
+			screenName: "<redacted>",
+			name: "<redacted>",
+			id: "1001",
+		});
+		expect(whoamiRedacted.stdout).not.toContain("mock_personal");
+		expect(redactElsewhere.code).toBe(2);
+		expect(redactElsewhere.json.error.type).toBe("usage");
+	});
+
+	it("prints package version and installed commit with --version without --account", async () => {
+		const run = await h.run("--version");
+
+		expect(run.code).toBe(0);
+		expect(run.json).toMatchObject({
+			version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+			commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+		});
 	});
 
 	it("proves with health that X accepts the page's request signatures", async () => {
@@ -236,12 +266,24 @@ describe("x-cli against a mock X page", () => {
 		});
 	});
 
-	it("reports a page whose app never starts as client_not_found within the deadline", async () => {
+	it("reports a page whose app never starts as client_not_found with diagnostics within the deadline", async () => {
 		const run = await h.run("health", "--account", "dead");
+		const xweb = await h.run("health", "--account", "xweb");
 
-		expect(run.json.error.type).toBe("client_not_found");
+		expect(run.json.error).toMatchObject({
+			type: "client_not_found",
+			xServer: null,
+			hasWebpack: false,
+			scriptPrefixes: [],
+		});
 		expect(run.ms).toBeGreaterThanOrEqual(h.timeouts.startupMs);
 		expect(run.ms).toBeLessThan(h.timeouts.startupMs + 8_000);
+		expect(xweb.json.error).toMatchObject({
+			type: "client_not_found",
+			xServer: "x-web",
+			hasWebpack: false,
+			scriptPrefixes: [expect.stringMatching(/\/x-web\/x-web$/)],
+		});
 	});
 
 	it("reports an API call X never answers as timeout within the deadline", async () => {

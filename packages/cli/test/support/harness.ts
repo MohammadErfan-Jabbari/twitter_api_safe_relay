@@ -52,6 +52,7 @@ export const startHarness = async (
 			imposter: { cookieEnv: "XT_PERSONAL", screenName: "mock_pro" },
 			ghost: { cookieEnv: "XT_GHOST" },
 			dead: { cookieEnv: "XT_PERSONAL", homeUrl: `${mock.url}/dead` },
+			xweb: { cookieEnv: "XT_PERSONAL", homeUrl: `${mock.url}/x-web` },
 			slow: { cookieEnv: "XT_SLOW" },
 			locked: { cookieEnv: "XT_LOCKED" },
 			flaggy: { cookieEnv: "XT_PRO" },
