@@ -104,6 +104,15 @@ describe("x-cli against a mock X page", () => {
 		expect(whoamiRedacted.stdout).not.toContain("mock_personal");
 		expect(redactElsewhere.code).toBe(2);
 		expect(redactElsewhere.json.error.type).toBe("usage");
+		const imposterRedacted = await h.run("health", "--account", "imposter", "--redact");
+		expect(imposterRedacted.code).toBe(5);
+		expect(imposterRedacted.json.error).toMatchObject({
+			type: "wrong_account",
+			expected: "<redacted>",
+			actual: "<redacted>",
+		});
+		expect(imposterRedacted.stdout).not.toContain("mock_pro");
+		expect(imposterRedacted.stdout).not.toContain("mock_personal");
 	});
 
 	it("prints package version and installed commit with --version without --account", async () => {

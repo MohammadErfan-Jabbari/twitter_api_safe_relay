@@ -120,4 +120,20 @@ describe("pacing", () => {
 
 		expect(at).toBe(1_000_000 + 20_000);
 	});
+
+	it("paces the next write from completion when a write takes time to return", async () => {
+		const t = fakeClock();
+		const limiter = new AccountLimiter(stateDir(), defaultConfig.pacing, t.clock);
+		const starts: number[] = [];
+
+		await limiter.run(write, async () => {
+			starts.push(t.now());
+			t.advance(25);
+		});
+		await limiter.run(write, async () => {
+			starts.push(t.now());
+		});
+
+		expect(starts[1]! - starts[0]!).toBe(10_025);
+	});
 });

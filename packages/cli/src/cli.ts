@@ -95,11 +95,10 @@ const redactIdentity = (value: unknown) => {
 		return value;
 	}
 	const copy = { ...(value as Record<string, unknown>) };
-	if ("screenName" in copy && copy.screenName !== undefined) {
-		copy.screenName = "<redacted>";
-	}
-	if ("name" in copy && copy.name !== undefined) {
-		copy.name = "<redacted>";
+	for (const key of ["screenName", "name", "expected", "actual"]) {
+		if (key in copy && copy[key] !== undefined) {
+			copy[key] = "<redacted>";
+		}
 	}
 	return copy;
 };
@@ -371,8 +370,10 @@ const main = async (argv: string[]) => {
 	return values.redact ? redactIdentity(output) : output;
 };
 
+const argv = process.argv.slice(2);
+const redactRequested = argv.includes("--redact");
 try {
-	const result = await main(process.argv.slice(2));
+	const result = await main(argv);
 	if (result !== undefined) {
 		process.stdout.write(`${JSON.stringify(result, null, 1)}\n`);
 	}
@@ -381,6 +382,7 @@ try {
 		error instanceof Error && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS")
 			? new XCliError("usage", error.message)
 			: toXCliError(error);
-	process.stdout.write(`${JSON.stringify({ error: typed.toJSON() }, null, 1)}\n`);
+	const payload = redactRequested ? redactIdentity(typed.toJSON()) : typed.toJSON();
+	process.stdout.write(`${JSON.stringify({ error: payload }, null, 1)}\n`);
 	process.exitCode = exitCodeOf(typed.type);
 }
