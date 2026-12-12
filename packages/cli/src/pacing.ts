@@ -82,11 +82,28 @@ export class AccountLimiter {
 	run<T>(kind: RequestKind, request: () => Promise<T>): Promise<T> {
 		const pending = this.queue.then(async () => {
 			await this.waitForTurn(kind);
-			return request();
+			try {
+				return await request();
+			} finally {
+				await this.markSent(kind);
+			}
 		});
 		// A failed request still consumes its slot, but must not poison later calls.
 		this.queue = pending.catch(() => {});
 		return pending;
+	}
+
+	private async markSent(kind: RequestKind): Promise<void> {
+		await this.updateState((state) => {
+			const now = this.clock.now();
+			state.nextRequestAt = Math.max(state.nextRequestAt, now + this.pacing.requestIntervalMs);
+			if (kind.search) {
+				state.nextSearchAt = Math.max(state.nextSearchAt, now + this.pacing.searchIntervalMs);
+			}
+			if (kind.write) {
+				state.nextWriteAt = Math.max(state.nextWriteAt, now + this.pacing.writeIntervalMs);
+			}
+		});
 	}
 
 	async coolDown(until: number, reason: string) {

@@ -297,8 +297,10 @@ export const createSessions = (config: Config, options: { clock?: Clock; env?: N
 			await client.inject();
 			const homeUrl = homeUrlOf(account);
 			const cookieState = cookies ? "set" : "missing";
+			let xServer: string | null = null;
 			try {
-				await page.goto(homeUrl, { waitUntil: "load", timeout: config.timeouts.navigationMs });
+				const response = await page.goto(homeUrl, { waitUntil: "load", timeout: config.timeouts.navigationMs });
+				xServer = response?.headers()["x-server"] ?? null;
 			} catch (error) {
 				throw await pageFailure(
 					page,
@@ -313,15 +315,42 @@ export const createSessions = (config: Config, options: { clock?: Clock; env?: N
 			if (early.type !== "internal") {
 				throw early;
 			}
-			await withDeadline(client.waitStartup(), config.timeouts.startupMs, () =>
-				pageFailure(
+			await withDeadline(client.waitStartup(), config.timeouts.startupMs, async () => {
+				const signal = await page
+					.evaluate(() => {
+						const g = globalThis as any;
+						const hasWebpack = Array.isArray(g.webpackChunk_twitter_responsive_web);
+						const prefixes = new Set<string>();
+						const scripts = g.document?.querySelectorAll?.("script[src]") ?? [];
+						const baseHref: string = g.location?.href ?? "https://x.com/";
+						for (const script of Array.from(scripts) as any[]) {
+							const src = script?.getAttribute?.("src");
+							if (typeof src !== "string" || !src) {
+								continue;
+							}
+							try {
+								const parsed = new URL(src, baseHref);
+								const parts = parsed.pathname.split("/").filter(Boolean).slice(0, 2);
+								prefixes.add(`${parsed.origin}/${parts.join("/")}`);
+								if (prefixes.size >= 5) {
+									break;
+								}
+							} catch {}
+						}
+						return { hasWebpack, scriptPrefixes: [...prefixes] };
+					})
+					.catch(() => ({ hasWebpack: false, scriptPrefixes: [] as string[] }));
+				return pageFailure(
 					page,
 					new XCliError("client_not_found", `X's API client did not appear within ${config.timeouts.startupMs} ms`, {
 						url: page.url(),
+						xServer,
+						hasWebpack: signal.hasWebpack,
+						scriptPrefixes: signal.scriptPrefixes,
 					}),
 					cookieState,
-				),
-			);
+				);
+			});
 			const operations = new Map((await page.evaluate(readOperationsInPage)).map((d) => [d.operationName, d]));
 			return {
 				account,
