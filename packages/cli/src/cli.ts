@@ -1,4 +1,7 @@
 // x-cli: JSON on stdout. A failure prints {"error":{"type":…,"message":…}} and exits non-zero.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { relayRequest, stopRelay } from "./client.ts";
 import { type Config, isRemote, loadConfig } from "./config.ts";
@@ -8,7 +11,7 @@ import type { OperationName } from "./registry.ts";
 
 const usage = `x-cli <command> --account <name> [options]
 
-Reads:   whoami | health | home [-n N] | lists [-n N] | list read <id> [-n N] | list members <id> [-n N]
+Reads:   whoami [--redact] | health [--redact] | home [-n N] | lists [-n N] | list read <id> [-n N] | list members <id> [-n N]
          search "<query>" [--latest] [-n N] | bookmarks [--folder <id>] [-n N | --all] | bookmark-folders
          following [--user <name>] [-n N] | settings | tweet <id-or-url>
 Paging:  home, lists, list read|members, search, bookmarks and following take --cursor <value> to continue a read
@@ -18,10 +21,88 @@ Lists:   list create <name> [--description <text>] [--public] | list update <id>
          [--description <text>] [--public|--private] | list delete <id> | list add|remove <id> <user>
 Folders: folder create <name> | folder rename <id> <name> | folder delete <id> | folder add|remove <id> <tweet-id>
 Settings: settings set <field>=<value> ...
-Relay:   serve | stop
+Relay:   serve | stop | --version
 
-There is no default account: every command but serve and stop needs --account. A remote account (see the README)
+There is no default account: every command but serve, stop and --version needs --account. A remote account (see the README)
 sends to another machine's relay; serve and stop work only on this machine's.`;
+
+const resolveGitCommit = (startDir: string): string | null => {
+	let dir = startDir;
+	while (true) {
+		const dotGit = path.join(dir, ".git");
+		if (fs.existsSync(dotGit)) {
+			try {
+				let gitDir = dotGit;
+				if (fs.statSync(dotGit).isFile()) {
+					const match = fs.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m);
+					if (!match?.[1]) {
+						return null;
+					}
+					gitDir = path.resolve(dir, match[1].trim());
+				}
+				const head = fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
+				if (/^[0-9a-f]{40}$/.test(head)) {
+					return head;
+				}
+				if (head.startsWith("ref: ")) {
+					const ref = head.slice(5).trim();
+					const commonDirFile = path.join(gitDir, "commondir");
+					const commonDir = fs.existsSync(commonDirFile)
+						? path.resolve(gitDir, fs.readFileSync(commonDirFile, "utf8").trim())
+						: gitDir;
+					for (const base of [gitDir, commonDir]) {
+						const refFile = path.join(base, ref);
+						if (fs.existsSync(refFile)) {
+							const sha = fs.readFileSync(refFile, "utf8").trim();
+							if (/^[0-9a-f]{40}$/.test(sha)) {
+								return sha;
+							}
+						}
+					}
+					const packed = path.join(commonDir, "packed-refs");
+					if (fs.existsSync(packed)) {
+						for (const line of fs.readFileSync(packed, "utf8").split("\n")) {
+							if (line.endsWith(` ${ref}`)) {
+								const sha = line.slice(0, 40);
+								if (/^[0-9a-f]{40}$/.test(sha)) {
+									return sha;
+								}
+							}
+						}
+					}
+				}
+			} catch {
+				return null;
+			}
+			return null;
+		}
+		const parent = path.dirname(dir);
+		if (parent === dir) {
+			return null;
+		}
+		dir = parent;
+	}
+};
+
+const readVersion = () => {
+	const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { version?: string };
+	return { version: pkg.version ?? "0.0.0", commit: resolveGitCommit(pkgDir) };
+};
+
+const redactIdentity = (value: unknown) => {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return value;
+	}
+	const copy = { ...(value as Record<string, unknown>) };
+	if ("screenName" in copy && copy.screenName !== undefined) {
+		copy.screenName = "<redacted>";
+	}
+	if ("name" in copy && copy.name !== undefined) {
+		copy.name = "<redacted>";
+	}
+	return copy;
+};
 
 type Context = { config: Config; account: string; values: Record<string, any>; positionals: string[] };
 
@@ -236,9 +317,14 @@ const main = async (argv: string[]) => {
 			description: { type: "string" },
 			public: { type: "boolean" },
 			private: { type: "boolean" },
+			redact: { type: "boolean" },
+			version: { type: "boolean", short: "v" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
+	if (values.version) {
+		return readVersion();
+	}
 	const command = positionals[0];
 	if (values.help || command === undefined) {
 		throw new XCliError("usage", usage);
@@ -262,6 +348,9 @@ const main = async (argv: string[]) => {
 	if (values.latest && command !== "search") {
 		throw new XCliError("usage", "--latest works only with search");
 	}
+	if (values.redact && command !== "health" && command !== "whoami") {
+		throw new XCliError("usage", "--redact works only with health or whoami");
+	}
 	if (values.all && values.n !== undefined) {
 		throw new XCliError("usage", "Choose -n or --all");
 	}
@@ -278,7 +367,8 @@ const main = async (argv: string[]) => {
 	if (!Object.hasOwn(config.accounts, account)) {
 		throw new XCliError("unknown_account", `Unknown account: ${account}`, { available: Object.keys(config.accounts) });
 	}
-	return run({ config, account, values, positionals });
+	const output = await run({ config, account, values, positionals });
+	return values.redact ? redactIdentity(output) : output;
 };
 
 try {

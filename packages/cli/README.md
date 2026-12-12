@@ -10,13 +10,13 @@ x-cli tweet https://x.com/someone/status/1234567890 --account personal
 x-cli list create reading --account pro        # private unless --public
 ```
 
-Every command except `serve` and `stop` needs `--account`. There is no default account. Output is JSON on stdout. A failure prints `{"error":{"type":…,"message":…}}` and exits non-zero. The types are under [Errors](#errors).
+Every command except `serve`, `stop`, and `--version` needs `--account`. There is no default account. Output is JSON on stdout. A failure prints `{"error":{"type":…,"message":…}}` and exits non-zero. The types are under [Errors](#errors).
 
 ## Commands
 
 | Reads | Writes |
 |---|---|
-| `whoami`, `health` | `list create <name> [--description <text>] [--public]` |
+| `whoami [--redact]`, `health [--redact]` | `list create <name> [--description <text>] [--public]` |
 | `home [-n N]` (the Following timeline) | `list update <id> [--name] [--description] [--public\|--private]` |
 | `lists [-n N]`, `list read <id>`, `list members <id>` | `list delete <id>`, `list add\|remove <id> <user>` |
 | `bookmarks [--folder <id>] [-n N \| --all]`, `bookmark-folders` | `folder create <name>`, `folder rename <id> <name>`, `folder delete <id>` |
@@ -37,7 +37,7 @@ Every command except `serve` and `stop` needs `--account`. There is no default a
 
 **Searching bookmarks.** `search` searches X, not an account's bookmarks. Search by meaning over every bookmark's text, photos and videos is built on `bookmarks --all` outside this repository, as `bin/oikos x search` in Oikos.
 
-`health` loads the account's page, returns the signed-in screen name, and reads the account's settings to prove that X accepts the page's request signature (`"signature": "accepted"`). Otherwise it returns a typed failure: `logged_out`, `challenge`, `client_not_found`, `signature_rejected`, `browser_down` or `timeout`. Bookmark folders are an X Premium feature. When X refuses a folder request for that reason, the command returns `premium_required`.
+`health` loads the account's page, returns the signed-in screen name, and reads the account's settings to prove that X accepts the page's request signature (`"signature": "accepted"`). Otherwise it returns a typed failure: `logged_out`, `challenge`, `client_not_found`, `signature_rejected`, `browser_down` or `timeout`. `client_not_found` includes `url`, `xServer` (the document's `x-server` header, if any), `hasWebpack`, and `scriptPrefixes` (up to five external script origin/path prefixes) so a frontend migration shows on the first failure. Pass `--redact` to `health` or `whoami` to replace `screenName` and `name` with `"<redacted>"`. `--version` prints `{version, commit}` from `package.json` and `.git/HEAD` without requiring `--account`. Bookmark folders are an X Premium feature. When X refuses a folder request for that reason, the command returns `premium_required`.
 
 `lists` returns the lists the account owns or follows, and leaves out the lists X suggests.
 
